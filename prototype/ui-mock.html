@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MDView 界面 Demo v0.1.0</title>
+<style>
+  :root{
+    --bg:#ffffff; --fg:#1f2328; --fg-dim:#6e7781; --link:#0969da;
+    --panel:#f6f8fa; --border:#d0d7de; --code-bg:#f6f8fa; --quote:#57606a;
+    --sel:#b6dcff;
+  }
+  *{box-sizing:border-box;}
+  html{margin:0;} body{margin:0;}
+  body{
+    background:#8b8f94;                 /* 桌面灰底，突出窗口 */
+    font-family:"Microsoft YaHei","Segoe UI",sans-serif;
+    display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
+    padding:16px;
+  }
+
+  /* ========== 舞台：宽度自适应，窗口不超出预览区 ========== */
+  .stage{
+    width:100%; max-width:1200px; display:flex; justify-content:center; flex:0 1 auto;
+  }
+
+  /* ========== 窗口外框 ========== */
+  .win{
+    width:100%; height:790px; max-height:calc(100vh - 32px); background:var(--bg);
+    box-shadow:0 18px 50px rgba(0,0,0,.45);
+    display:flex; flex-direction:column; overflow:hidden;
+    border:1px solid #9aa0a6;
+  }
+
+  /* ========== 标题栏（系统标题栏，非自绘） ========== */
+  .titlebar{
+    height:32px; flex:0 0 32px; background:#f3f3f3;
+    display:flex; align-items:center; padding-left:10px;
+    border-bottom:1px solid #e1e1e1; user-select:none;
+  }
+  .titlebar .icon{
+    width:16px;height:16px;margin-right:8px;background:#24292f;
+    color:#fff;font:700 10px/16px Consolas;text-align:center;border-radius:2px;
+  }
+  .titlebar .t{font-size:12px;color:#333;}
+  .titlebar .sp{flex:1;}
+  .caption{display:flex;height:32px;}
+  .caption i{
+    width:46px;display:flex;align-items:center;justify-content:center;
+    font-style:normal;font-size:13px;color:#444;
+  }
+
+  /* ========== 内容区 ========== */
+  .body{flex:1;display:flex;min-height:0;}
+  .viewport{
+    flex:1; overflow:hidden; position:relative;
+  }
+  .page{
+    width:860px; max-width:calc(100% - 32px); margin:0 auto; padding:36px 0 40px;
+    color:var(--fg); font-size:16px; line-height:1.6;
+  }
+  .page > *{margin:0 0 14px;}
+  h1,h2,h3{line-height:1.3; font-weight:700;}
+  h1{font-size:30px; margin:6px 0 18px;}
+  h2{font-size:24px; margin:30px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--border);}
+  h3{font-size:19px; margin:24px 0 10px;}
+  p{margin:0 0 14px;}
+  a{color:var(--link); text-decoration:none;}
+  code{
+    font-family:Consolas,"Cascadia Mono",monospace; font-size:13.5px;
+    background:var(--code-bg); border:1px solid #eaeef2; border-radius:3px;
+    padding:1px 5px;
+  }
+  pre{
+    background:var(--code-bg); border:1px solid #eaeef2; border-radius:4px;
+    padding:14px 16px; overflow:hidden; margin:0 0 16px;
+  }
+  pre code{background:none; border:0; padding:0; font-size:13.5px; line-height:1.55;}
+  blockquote{
+    margin:0 0 16px; padding:2px 0 2px 16px; border-left:3px solid #d0d7de;
+    color:var(--quote);
+  }
+  blockquote p{margin:0;}
+  ul,ol{margin:0 0 14px; padding-left:26px;}
+  li{margin:4px 0;}
+  hr{border:0; border-top:1px solid var(--border); margin:26px 0;}
+  table{border-collapse:collapse; margin:0 0 16px; font-size:14.5px;}
+  th,td{border:1px solid var(--border); padding:7px 12px;}
+  th{background:#f3f5f7; font-weight:700;}
+  .c{text-align:center;} .r{text-align:right;}
+  .imgbox{
+    border:1px solid var(--border); background:#fafbfc; color:var(--fg-dim);
+    font-size:13px; padding:26px; text-align:center; margin:0 0 16px;
+  }
+  .task{list-style:none; padding-left:4px;}
+  .task li::before{
+    content:""; display:inline-block; width:13px; height:13px;
+    border:1px solid #8c959f; border-radius:3px; margin-right:9px;
+    vertical-align:-2px; background:#fff;
+  }
+  .task li.on::before{background:#0969da; border-color:#0969da;}
+  .task li.on{color:var(--fg-dim);}
+  .sel{background:var(--sel);}
+  /* 选中示例 */
+  .empty-hint{display:none;}
+
+  /* ========== 自绘滚动条 ========== */
+  .vscroll{
+    width:13px; flex:0 0 13px; background:#f7f7f7; border-left:1px solid #ededed;
+    padding:3px;
+  }
+  .thumb{
+    width:7px; margin:0 auto; background:#c4c4c4; border-radius:4px;
+    height:300px; margin-top:40px;
+  }
+
+  /* ========== 状态栏 ========== */
+  .status{
+    flex:0 0 26px; height:26px; background:var(--panel);
+    border-top:1px solid var(--border); display:flex; align-items:center;
+    font-size:12px; color:var(--fg-dim); padding:0 10px; user-select:none;
+  }
+  .status .dot{margin:0 8px; color:#c4c9ce;}
+  .status .sp{flex:1;}
+  .status .right{display:flex; align-items:center;}
+  .status .ver{color:#57606a;}
+
+  /* ========== 标注气泡（仅 demo 用，不属于应用） ========== */
+  .notes{
+    margin-top:10px; max-width:1200px; width:100%;
+    background:#ffffff; border:1px solid #d0d7de; border-radius:6px;
+    padding:8px 12px; font-size:11.5px; color:#424a53; line-height:1.6;
+  }
+  .notes b{color:#1f2328; margin-right:8px;}
+  .notes ul{display:inline; padding:0; margin:0; list-style:none;}
+  .notes li{display:inline; margin-right:14px; white-space:nowrap;}
+  .notes li::before{content:"· "; color:#8c959f;}
+</style>
+</head>
+<body>
+
+<div class="stage" id="stage">
+<div class="win">
+  <!-- 标题栏 -->
+  <div class="titlebar">
+    <div class="icon">M</div>
+    <div class="t">README.md — MDView</div>
+    <div class="sp"></div>
+    <div class="caption"><i>—</i><i>▢</i><i>✕</i></div>
+  </div>
+
+  <!-- 正文 + 滚动条 -->
+  <div class="body">
+    <div class="viewport">
+      <div class="page">
+        <h1>MDView 使用说明</h1>
+
+        <p>MDView 是一个<strong>小巧、免安装</strong>的 Markdown 查看器。双击 exe 就能用，不写注册表，也不联网。</p>
+
+        <h2>一、打开文件</h2>
+        <p>三种方式：按 <code>Ctrl+O</code> 选择文件；把 .md 文件<em>拖进窗口</em>；或命令行 <code>MDView.exe readme.md</code>。</p>
+        <ul>
+          <li>滚轮上下滚动，拖动右侧滚动条快速定位</li>
+          <li><code>Ctrl+</code>滚轮缩放，<code>Ctrl+0</code> 还原 100%</li>
+          <li>选中文字后 <code>Ctrl+C</code> 复制</li>
+        </ul>
+        <ol>
+          <li>先打开一个文件</li>
+          <li>再按需要缩放</li>
+        </ol>
+
+        <blockquote>
+          <p>窗口只允许一个实例。再次双击文件时，会唤醒已有窗口并载入新文件。</p>
+        </blockquote>
+
+        <h2>二、显示效果</h2>
+        <p>正文里这一句是<span class="sel">被鼠标选中</span>的样子，用来确认选中高亮颜色是否合适。</p>
+
+<pre><code># 一行命令看清版本
+MDView.exe --version
+# 输出：MDView v0.1.0</code></pre>
+
+        <table>
+          <thead>
+            <tr><th>按键</th><th>作用</th><th class="c">说明</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>Ctrl+O</code></td><td>打开文件</td><td class="c">支持拖放</td></tr>
+            <tr><td><code>Ctrl+A</code></td><td>全选文字</td><td class="c">可复制</td></tr>
+            <tr><td><code>Home / End</code></td><td>回到顶部 / 底部</td><td class="c">逐屏翻页用 PageUp</td></tr>
+          </tbody>
+        </table>
+
+        <ul class="task">
+          <li class="on">浅色主题与中文排版</li>
+          <li>代码块语法高亮（v0.2）</li>
+          <li>大纲侧栏与查找（v0.2）</li>
+        </ul>
+
+        <div class="imgbox">图片占位框 · 这里显示 alt 文字：架构图</div>
+
+        <hr>
+        <p>链接示例：<a href="#">项目主页</a>，点击后用系统默认浏览器打开。</p>
+      </div>
+    </div>
+
+    <!-- 自绘滚动条 -->
+    <div class="vscroll"><div class="thumb"></div></div>
+  </div>
+
+  <!-- 状态栏 -->
+  <div class="status">
+    <span>E:\docs\README.md</span>
+    <span class="dot">·</span>
+    <span>1,284 字</span>
+    <span class="sp"></span>
+    <span class="right">
+      <span>100%</span>
+      <span class="dot">·</span>
+      <span class="ver">v0.1.0 · by Mr lin</span>
+    </span>
+  </div>
+</div>
+</div>
+
+<!-- 仅 demo 的标注，不属于应用界面 -->
+<div class="notes">
+  <b>Demo 说明（非应用内容）</b>
+  <ul>
+    <li>窗口默认 1200×790</li>
+    <li>正文栏宽 860 居中</li>
+    <li>正文微软雅黑 16px / 行距 1.6</li>
+    <li>代码 Consolas 13.5px</li>
+    <li>滚动条自绘 宽 13px</li>
+    <li>状态栏：路径 · 字数 · 缩放 · 版本与署名</li>
+  </ul>
+</div>
+
+<script>
+  // 仅 demo 用：预览区窄时不加缩放，靠 max-width 自适应
+</script>
+</body>
+</html>

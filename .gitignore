@@ -1,0 +1,13 @@
+# 构建产物（不进仓库，见 DESIGN 第 243 行）
+build/
+dist/
+*.exe
+*.zip
+
+# 编辑器 / 工具本地文件
+.freebuff/
+.vscode/
+.idea/
+
+# 聊天附件
+.cloud-attachments/
