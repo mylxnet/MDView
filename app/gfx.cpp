@@ -68,20 +68,20 @@ HRESULT CreateFactories(Gfx* gfx) {
 }
 
 HRESULT Gfx::CreateTextFormats(float zoomValue) {
-    zoom = zoomValue;
+    const float z = zoomValue;
     IDWriteFactory* dw = dwrite.Get();
     if (!dw) {
         return E_FAIL;
     }
 
-    HRESULT hr = CreateFormat(dw, kFontUi, DWRITE_FONT_WEIGHT_NORMAL, metrics::kBodySize * zoom,
+    HRESULT hr = CreateFormat(dw, kFontUi, DWRITE_FONT_WEIGHT_NORMAL, metrics::kBodySize * z,
                               2.2f, body.Put());
     if (SUCCEEDED(hr)) {
-        hr = CreateFormat(dw, kFontCode, DWRITE_FONT_WEIGHT_NORMAL, metrics::kCodeSize * zoom,
+        hr = CreateFormat(dw, kFontCode, DWRITE_FONT_WEIGHT_NORMAL, metrics::kCodeSize * z,
                           1.7f, code.Put());
     }
     if (SUCCEEDED(hr)) {
-        hr = CreateFormat(dw, kFontUi, DWRITE_FONT_WEIGHT_NORMAL, metrics::kCellSize * zoom,
+        hr = CreateFormat(dw, kFontUi, DWRITE_FONT_WEIGHT_NORMAL, metrics::kCellSize * z,
                           1.55f, cell.Put());
     }
 
@@ -89,18 +89,18 @@ HRESULT Gfx::CreateTextFormats(float zoomValue) {
     codeAscent = 0.0f;
     codeDescent = 0.0f;
     if (SUCCEEDED(FontVerticalDip(dw, kFontCode, DWRITE_FONT_WEIGHT_NORMAL,
-                                  metrics::kCodeSize * zoom, &codeAscent, &codeDescent))) {
+                                  metrics::kCodeSize * z, &codeAscent, &codeDescent))) {
         // 正常情况
     } else {
-        codeAscent = metrics::kCodeSize * zoom * 0.80f;
-        codeDescent = metrics::kCodeSize * zoom * 0.22f;
+        codeAscent = metrics::kCodeSize * z * 0.80f;
+        codeDescent = metrics::kCodeSize * z * 0.22f;
     }
 
         // 界面字体的上伸 / 下伸：选中高亮按字形高度画，不按整行高
     {
         float asc = 0.0f;
         float desc = 0.0f;
-        const float bodyDip = metrics::kBodySize * zoom;
+        const float bodyDip = metrics::kBodySize * z;
         if (SUCCEEDED(FontVerticalDip(dw, kFontUi, DWRITE_FONT_WEIGHT_NORMAL, bodyDip, &asc,
                                       &desc))) {
             uiAscentPerEm = asc / bodyDip;
@@ -112,8 +112,11 @@ HRESULT Gfx::CreateTextFormats(float zoomValue) {
                             metrics::kH4, metrics::kH5, metrics::kH6};
 
     for (int i = 0; i < 6 && SUCCEEDED(hr); ++i) {
-        hr = CreateFormat(dw, kFontUi, DWRITE_FONT_WEIGHT_BOLD, sizes[i] * zoom, 1.35f,
+        hr = CreateFormat(dw, kFontUi, DWRITE_FONT_WEIGHT_BOLD, sizes[i] * z, 1.35f,
                           h[i].Put());
+    }
+    if (SUCCEEDED(hr)) {
+        zoom = z;
     }
     return hr;
 }

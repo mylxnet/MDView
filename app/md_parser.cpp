@@ -54,29 +54,45 @@ bool IsBlank(const std::wstring& s) {
     return true;
 }
 
-std::vector<std::wstring> SplitLines(const std::wstring& src) {
-    std::vector<std::wstring> out;
+struct SrcLine {
+    std::wstring text;
+    size_t start = 0;   // 该行首字符在源串中的下标
+};
+
+std::vector<SrcLine> SplitLines(const std::wstring& src) {
+    std::vector<SrcLine> out;
     std::wstring cur;
+    size_t curStart = 0;
     for (size_t i = 0; i < src.size(); ++i) {
         wchar_t c = src[i];
         if (c == L'\r') {
             if (i + 1 < src.size() && src[i + 1] == L'\n') {
                 ++i;
             }
-            out.push_back(cur);
+            out.push_back(SrcLine{cur, curStart});
             cur.clear();
+            curStart = i + 1;
         } else if (c == L'\n') {
-            out.push_back(cur);
+            out.push_back(SrcLine{cur, curStart});
             cur.clear();
+            curStart = i + 1;
         } else {
             cur.push_back(c);
         }
     }
     // 末尾换行不产生额外的空行（"a\n" 只有一行）
     if (!cur.empty() || out.empty()) {
-        out.push_back(cur);
+        out.push_back(SrcLine{cur, curStart});
     }
     return out;
+}
+
+std::vector<size_t> ContigCs(size_t base, size_t len) {
+    std::vector<size_t> cs(len + 1);
+    for (size_t k = 0; k <= len; ++k) {
+        cs[k] = base + k;
+    }
+    return cs;
 }
 
 bool StartsWith(const std::wstring& s, const wchar_t* prefix) {
@@ -89,7 +105,51 @@ bool StartsWith(const std::wstring& s, const wchar_t* prefix) {
 struct InlineResult {
     std::wstring text;
     std::vector<InlineSpan> spans;
+    bool track = false;                        // 是否记录源码位置
+    const std::vector<size_t>* cs = nullptr;   // 输入串每个边界对应的源码偏移（大小 = 输入 + 1）
+    std::vector<size_t> pos;                   // 每个输出字符的源码起点
+    std::vector<size_t> posEnd;                // 每个输出字符的源码终点
+
+    void EmitChar(wchar_t c, size_t p, size_t e) {
+        text.push_back(c);
+        if (track) {
+            pos.push_back(p);
+            posEnd.push_back(e);
+        }
+    }
+    void EmitRange(const std::wstring& s, size_t from, size_t to) {
+        for (size_t k = from; k < to; ++k) {
+            if (track) {
+                EmitChar(s[k], (*cs)[k], (*cs)[k + 1]);
+            } else {
+                text.push_back(s[k]);
+            }
+        }
+    }
+    void EmitMarkers(wchar_t c, size_t n, size_t from) {
+        for (size_t k = 0; k < n; ++k) {
+            if (track) {
+                EmitChar(c, (*cs)[from + k], (*cs)[from + k + 1]);
+            } else {
+                text.push_back(c);
+            }
+        }
+    }
 };
+
+std::vector<size_t> BuildBoundaryMap(const InlineResult& r, size_t emptyPos) {
+    const size_t n = r.text.size();
+    std::vector<size_t> map(n + 1);
+    if (n == 0) {
+        map[0] = emptyPos;
+        return map;
+    }
+    map[0] = r.pos[0];
+    for (size_t k = 1; k <= n; ++k) {
+        map[k] = r.posEnd[k - 1];   // 边界取上一个字符的源码终点，在样式标记前
+    }
+    return map;
+}
 
 void AddSpan(InlineResult& out, size_t begin, size_t end, InlineStyle style,
              const std::wstring& url = std::wstring()) {
@@ -104,31 +164,56 @@ void AddSpan(InlineResult& out, size_t begin, size_t end, InlineStyle style,
     out.spans.push_back(sp);
 }
 
-void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, InlineResult& out);
+void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, const struct RunIndex& idx, InlineResult& out);
 
-// 找到与 pos 处 n 个 marker 配对的结束位置（返回起点下标，找不到返回 npos）
-size_t FindClosingRun(const std::wstring& s, size_t pos, size_t to, wchar_t marker, size_t n) {
-    size_t i = pos;
-    while (i < to) {
-        if (s[i] == marker) {
-            size_t m = 1;
-            while (i + m < to && s[i + m] == marker) {
-                ++m;
-            }
-            if (m == n) {
-                return i;
-            }
-            i += m;
-        } else {
-            ++i;
+// 标记串索引：把连续相同标记字符分组，按 [标记槽][长度 1..3] 记录起点，查询 O(log N)
+struct RunIndex {
+    std::vector<size_t> runs[4][4];   // [标记槽][长度 1..3]
+
+    static int Slot(wchar_t c) {
+        switch (c) {
+        case L'*': return 0;
+        case L'_': return 1;
+        case L'~': return 2;
+        case L'`': return 3;
+        default: return -1;
         }
     }
-    return kNoPos;
-}
+
+    void Build(const std::wstring& s) {
+        size_t i = 0;
+        while (i < s.size()) {
+            const wchar_t c = s[i];
+            size_t j = i + 1;
+            while (j < s.size() && s[j] == c) {
+                ++j;
+            }
+            const int slot = Slot(c);
+            const size_t len = j - i;
+            if (slot >= 0 && len >= 1 && len <= 3) {
+                runs[slot][len].push_back(i);
+            }
+            i = j;
+        }
+    }
+
+    size_t Find(wchar_t marker, size_t n, size_t pos, size_t to) const {
+        const int slot = Slot(marker);
+        if (slot < 0 || n == 0 || n > 3) {
+            return kNoPos;
+        }
+        const std::vector<size_t>& v = runs[slot][n];
+        auto it = std::lower_bound(v.begin(), v.end(), pos);
+        if (it != v.end() && *it + n <= to) {
+            return *it;
+        }
+        return kNoPos;
+    }
+};
 
 // 解析 [文字](url)，pos 指向 '['
-bool TryParseLink(const std::wstring& s, size_t pos, size_t to, InlineResult& out, size_t* consumed,
-                  InlineStyle style) {
+bool TryParseLink(const std::wstring& s, size_t pos, size_t to, const RunIndex& idx, InlineResult& out,
+                  size_t* consumed, InlineStyle style) {
     size_t rb = s.find(L']', pos + 1);
     if (rb == kNoPos || rb + 1 >= to || s[rb + 1] != L'(') {
         return false;
@@ -141,18 +226,36 @@ bool TryParseLink(const std::wstring& s, size_t pos, size_t to, InlineResult& ou
     size_t begin = out.text.size();
     size_t textFrom = pos + 1;
     if (style == InlineStyle::Image) {
-        out.text.append(s, textFrom, rb - textFrom);   // alt 文本原样保留
+        out.EmitRange(s, textFrom, rb);               // alt 文本原样保留
     } else {
-        ParseInlineInto(s, textFrom, rb, 1, out);      // 链接文字内部仍解析粗体等
+        ParseInlineInto(s, textFrom, rb, 1, idx, out);      // 链接文字内部仍解析粗体等
     }
     AddSpan(out, begin, out.text.size(), style, url);
     *consumed = rp + 1;
     return true;
 }
 
-void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, InlineResult& out) {
+static bool IsSpaceAt(const std::wstring& s, size_t i) {
+    return i >= s.size() || std::iswspace(s[i]);
+}
+
+static bool CanOpenEmphasis(const std::wstring& s, size_t i, size_t n, wchar_t marker) {
+    if (IsSpaceAt(s, i + n)) {
+        return false;
+    }
+    if (marker == L'_') {
+        const wchar_t before = i > 0 ? s[i - 1] : L' ';
+        if (std::iswalnum(before)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, const RunIndex& idx,
+                     InlineResult& out) {
     if (depth > kMaxInlineDepth) {
-        out.text.append(s, from, to - from);
+        out.EmitRange(s, from, to);
         return;
     }
 
@@ -162,7 +265,11 @@ void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, I
 
         // 反斜杠转义
         if (c == L'\\' && i + 1 < to && std::iswpunct(s[i + 1])) {
-            out.text.push_back(s[i + 1]);
+            if (out.track) {
+                out.EmitChar(s[i + 1], (*out.cs)[i], (*out.cs)[i + 2]);
+            } else {
+                out.text.push_back(s[i + 1]);
+            }
             i += 2;
             continue;
         }
@@ -173,14 +280,14 @@ void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, I
             while (i + n < to && s[i + n] == L'`') {
                 ++n;
             }
-            size_t close = FindClosingRun(s, i + n, to, L'`', n);
+            size_t close = idx.Find(L'`', n, i + n, to);
             if (close != kNoPos) {
                 size_t b = out.text.size();
-                out.text.append(s, i + n, close - (i + n));
+                out.EmitRange(s, i + n, close);
                 AddSpan(out, b, out.text.size(), InlineStyle::Code);
                 i = close + n;
             } else {
-                out.text.append(n, L'`');
+                out.EmitMarkers(L'`', n, i);
                 i += n;
             }
             continue;
@@ -189,7 +296,7 @@ void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, I
         // 图片
         if (c == L'!' && i + 1 < to && s[i + 1] == L'[') {
             size_t consumed = 0;
-            if (TryParseLink(s, i + 1, to, out, &consumed, InlineStyle::Image)) {
+            if (TryParseLink(s, i + 1, to, idx, out, &consumed, InlineStyle::Image)) {
                 i = consumed;
                 continue;
             }
@@ -198,7 +305,7 @@ void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, I
         // 链接
         if (c == L'[') {
             size_t consumed = 0;
-            if (TryParseLink(s, i, to, out, &consumed, InlineStyle::Link)) {
+            if (TryParseLink(s, i, to, idx, out, &consumed, InlineStyle::Link)) {
                 i = consumed;
                 continue;
             }
@@ -212,7 +319,7 @@ void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, I
                 if (StartsWith(url, L"http://") || StartsWith(url, L"https://") ||
                     StartsWith(url, L"mailto:")) {
                     size_t b = out.text.size();
-                    out.text += url;
+                    out.EmitRange(s, i + 1, gt);
                     AddSpan(out, b, out.text.size(), InlineStyle::Link, url);
                     i = gt + 1;
                     continue;
@@ -228,11 +335,13 @@ void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, I
                 ++n;
             }
             bool usable = (marker == L'~') ? (n == 2) : true;
-            if (usable) {
-                size_t close = FindClosingRun(s, i + n, to, marker, n);
-                if (close != kNoPos && close > i + n) {
+            if (usable && CanOpenEmphasis(s, i, n, marker)) {
+                size_t close = idx.Find(marker, n, i + n, to);
+                const bool closeOk = close != kNoPos && close > i + n &&
+                                     !IsSpaceAt(s, close == 0 ? 0 : close - 1);
+                if (closeOk) {
                     size_t b = out.text.size();
-                    ParseInlineInto(s, i + n, close, depth + 1, out);
+                    ParseInlineInto(s, i + n, close, depth + 1, idx, out);
                     size_t e = out.text.size();
                     if (marker == L'~') {
                         AddSpan(out, b, e, InlineStyle::Strike);
@@ -247,19 +356,34 @@ void ParseInlineInto(const std::wstring& s, size_t from, size_t to, int depth, I
                     continue;
                 }
             }
-            out.text.append(n, marker);
+            out.EmitMarkers(marker, n, i);
             i += n;
             continue;
         }
 
-        out.text.push_back(c);
+        if (out.track) {
+            out.EmitChar(c, (*out.cs)[i], (*out.cs)[i + 1]);
+        } else {
+            out.text.push_back(c);
+        }
         ++i;
     }
 }
 
-InlineResult ParseInline(const std::wstring& s) {
+InlineResult ParseInline(const std::wstring& s, const std::vector<size_t>* srcCs = nullptr,
+                         bool track = false) {
+    std::vector<size_t> identity;
+    const std::vector<size_t>* cs = srcCs;
+    if (!cs) {
+        identity = ContigCs(0, s.size());
+        cs = &identity;
+    }
     InlineResult r;
-    ParseInlineInto(s, 0, s.size(), 0, r);
+    r.track = track;
+    r.cs = cs;
+    RunIndex idx;
+    idx.Build(s);
+    ParseInlineInto(s, 0, s.size(), 0, idx, r);
     return r;
 }
 
@@ -316,22 +440,34 @@ int HeadingLevel(const std::wstring& line) {
     return static_cast<int>(i);
 }
 
-std::wstring HeadingText(const std::wstring& line) {
-    std::wstring t = TrimLeftSpaces(line);
+void HeadingContentRange(const std::wstring& line, size_t* outBegin, size_t* outEnd) {
     size_t i = 0;
-    while (i < t.size() && t[i] == L'#') {
+    while (i < line.size() && line[i] == L' ') {
         ++i;
     }
-    std::wstring rest = Trim(t.substr(i));
-    // 去掉结尾的 ### 序列
-    size_t e = rest.size();
-    while (e > 0 && rest[e - 1] == L'#') {
+    while (i < line.size() && line[i] == L'#') {
+        ++i;
+    }
+    size_t b = i;
+    while (b < line.size() && std::iswspace(line[b])) {
+        ++b;
+    }
+    size_t e = line.size();
+    while (e > b && std::iswspace(line[e - 1])) {
         --e;
     }
-    if (e != rest.size()) {
-        rest = Trim(rest.substr(0, e));
+    size_t h = e;
+    while (h > b && line[h - 1] == L'#') {
+        --h;
     }
-    return rest;
+    if (h != e) {
+        e = h;
+        while (e > b && std::iswspace(line[e - 1])) {
+            --e;
+        }
+    }
+    *outBegin = b;
+    *outEnd = e;
 }
 
 bool IsRule(const std::wstring& line) {
@@ -457,13 +593,17 @@ ListMark ParseListMark(const std::wstring& line) {
         while (k < line.size() && std::iswdigit(line[k])) {
             ++k;
         }
-        if (k < line.size() && (line[k] == L'.' || line[k] == L')')) {
-            m.ordered = true;
-            m.number = std::stoi(line.substr(j, k - j));
-            j = k + 1;
-        } else {
+        // CommonMark：有序列表标记为 1-9 位数字；超过 9 位不是列表，按普通段落
+        if (k - j > 9 || k >= line.size() || (line[k] != L'.' && line[k] != L')')) {
             return m;
         }
+        int num = 0;
+        for (size_t d = j; d < k; ++d) {
+            num = num * 10 + static_cast<int>(line[d] - L'0');   // ≤ 9 位，最大 999,999,999，不溢出
+        }
+        m.ordered = true;
+        m.number = num;
+        j = k + 1;
     } else {
         return m;
     }
@@ -497,7 +637,9 @@ bool IsQuoteLine(const std::wstring& line) {
     return !t.empty() && t[0] == L'>';
 }
 
-std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth);
+std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines,
+                               const std::vector<size_t>& starts, int depth,
+                               bool* truncated = nullptr);
 
 // 一行是否开启新块（用于段落收集时提前结束）
 bool StartsNewBlock(const std::vector<std::wstring>& lines, size_t i, size_t end) {
@@ -507,10 +649,10 @@ bool StartsNewBlock(const std::vector<std::wstring>& lines, size_t i, size_t end
     }
     wchar_t fence;
     std::wstring lang;
-    if (ParseFenceOpen(line, &fence, &lang)) {
+    if (LeadingSpaces(line) <= 3 && ParseFenceOpen(line, &fence, &lang)) {
         return true;
     }
-    if (HeadingLevel(line) > 0 || IsRule(line) || IsQuoteLine(line) || ParseListMark(line).ok) {
+    if (HeadingLevel(line) > 0 || (LeadingSpaces(line) <= 3 && IsRule(line)) || IsQuoteLine(line) || ParseListMark(line).ok) {
         return true;
     }
     if (LeadingSpaces(line) >= 4) {
@@ -525,12 +667,21 @@ bool StartsNewBlock(const std::vector<std::wstring>& lines, size_t i, size_t end
     return false;
 }
 
-std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth) {
+std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines,
+                               const std::vector<size_t>& starts, int depth,
+                               bool* truncated) {
     std::vector<Block> blocks;
     const size_t end = lines.size();
     size_t i = 0;
 
+    constexpr size_t kMaxBlocks = 20000;
     while (i < end) {
+        if (depth == 0 && blocks.size() >= kMaxBlocks) {
+            if (truncated) {
+                *truncated = true;
+            }
+            break;
+        }
         const std::wstring& line = lines[i];
 
         if (IsBlank(line)) {
@@ -541,11 +692,12 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
         // 围栏代码块
         wchar_t fence = 0;
         std::wstring lang;
-        if (ParseFenceOpen(line, &fence, &lang)) {
+        if (LeadingSpaces(line) <= 3 && ParseFenceOpen(line, &fence, &lang)) {
             Block b;
             b.type = BlockType::CodeBlock;
             b.codeLang = lang;
             ++i;
+            const size_t codeFirst = i;
             std::wstring code;
             while (i < end && !IsFenceClose(lines[i], fence)) {
                 code += lines[i];
@@ -559,6 +711,19 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
                 code.pop_back();
             }
             b.text = code;
+            // 围栏代码块可在渲染视图里直接编辑：正文在源码中连续，逐字对应源码位置
+            if (depth == 0 && !code.empty() && codeFirst < starts.size()) {
+                b.editable = true;
+                b.srcBegin = starts[codeFirst];
+                b.srcEnd = b.srcBegin + code.size();
+                b.plainToSrc = ContigCs(b.srcBegin, code.size());
+                b.plainSrcBegin.resize(code.size());
+                b.plainSrcEnd.resize(code.size());
+                for (size_t k = 0; k < code.size(); ++k) {
+                    b.plainSrcBegin[k] = b.srcBegin + k;
+                    b.plainSrcEnd[k] = b.srcBegin + k + 1;
+                }
+            }
             blocks.push_back(b);
             continue;
         }
@@ -569,18 +734,32 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
             Block b;
             b.type = BlockType::Heading;
             b.level = level;
-            InlineResult inl = ParseInline(HeadingText(line));
+            size_t hb = 0;
+            size_t he = 0;
+            HeadingContentRange(line, &hb, &he);
+            std::wstring view = line.substr(hb, he - hb);
+            const size_t srcB = starts[i] + hb;
+            std::vector<size_t> cs = ContigCs(srcB, view.size());
+            InlineResult inl = ParseInline(view, &cs, true);
             b.text = inl.text;
             b.spans = inl.spans;
+            b.editable = true;
+            b.srcBegin = srcB;
+            b.srcEnd = starts[i] + he;
+            b.plainToSrc = BuildBoundaryMap(inl, srcB);
+            b.plainSrcBegin = inl.pos;
+            b.plainSrcEnd = inl.posEnd;
             blocks.push_back(b);
             ++i;
             continue;
         }
 
         // 分隔线
-        if (IsRule(line)) {
+        if (LeadingSpaces(line) <= 3 && IsRule(line)) {
             Block b;
             b.type = BlockType::Rule;
+            b.srcBegin = starts[i];
+            b.srcEnd = starts[i] + line.size();
             blocks.push_back(b);
             ++i;
             continue;
@@ -635,18 +814,23 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
         // 引用
         if (IsQuoteLine(line) && depth < kMaxQuoteDepth) {
             std::vector<std::wstring> inner;
+            std::vector<size_t> innerStarts;
             while (i < end && IsQuoteLine(lines[i])) {
                 std::wstring t = TrimLeftSpaces(lines[i]);
+                const size_t lead = lines[i].size() - t.size();
+                size_t consumed = lead + 1;   // 前导空格 + '>'
                 t = t.substr(1);   // 去掉 '>'
                 if (!t.empty() && t[0] == L' ') {
                     t = t.substr(1);
+                    ++consumed;
                 }
                 inner.push_back(t);
+                innerStarts.push_back(starts[i] + consumed);
                 ++i;
             }
             Block b;
             b.type = BlockType::Quote;
-            b.children = ParseBlocks(inner, depth + 1);
+            b.children = ParseBlocks(inner, innerStarts, depth + 1, nullptr);
             std::wstring joined;
             for (size_t k = 0; k < b.children.size(); ++k) {
                 if (k) {
@@ -674,17 +858,44 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
                 b.level = mark.indentLevel;
                 b.task = mark.task;
                 b.taskDone = mark.taskDone;
-                std::wstring itemText = lines[i].substr(mark.contentStart);
+                // 首个行内内容 + 源码位置表（cs[k] 为第 k 个边界对应的源码偏移）
+                std::wstring itemText;
+                std::vector<size_t> cs;
+                const size_t contentStart = starts[i] + mark.contentStart;
+                for (size_t k = mark.contentStart; k < lines[i].size(); ++k) {
+                    cs.push_back(starts[i] + k);
+                    itemText.push_back(lines[i][k]);
+                }
+                cs.push_back(starts[i] + lines[i].size());
                 ++i;
                 // 续行：非空、且不是新块
                 while (i < end && !IsBlank(lines[i]) && !StartsNewBlock(lines, i, end)) {
-                    itemText += L'\n';
-                    itemText += Trim(lines[i]);
+                    const std::wstring& ln = lines[i];
+                    size_t lb = 0;
+                    size_t le = ln.size();
+                    while (lb < le && std::iswspace(ln[lb])) {
+                        ++lb;
+                    }
+                    while (le > lb && std::iswspace(ln[le - 1])) {
+                        --le;
+                    }
+                    itemText.push_back(L'\n');
+                    cs.push_back(starts[i] + lb);
+                    for (size_t k = lb; k < le; ++k) {
+                        itemText.push_back(ln[k]);
+                        cs.push_back(starts[i] + k + 1);
+                    }
                     ++i;
                 }
-                InlineResult inl = ParseInline(itemText);
+                InlineResult inl = ParseInline(itemText, &cs, true);
                 b.text = inl.text;
                 b.spans = inl.spans;
+                b.editable = true;
+                b.srcBegin = cs.empty() ? contentStart : cs.front();
+                b.srcEnd = cs.empty() ? contentStart : cs.back();
+                b.plainToSrc = BuildBoundaryMap(inl, b.srcBegin);
+                b.plainSrcBegin = inl.pos;
+                b.plainSrcEnd = inl.posEnd;
                 blocks.push_back(b);
                 if (i < end && !ParseListMark(lines[i]).ok) {
                     break;
@@ -714,6 +925,7 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
         }
 
         // 段落
+        const size_t paraBase = starts[i];
         std::wstring para = line;
         ++i;
         while (i < end && !StartsNewBlock(lines, i, end)) {
@@ -723,9 +935,16 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
         }
         Block b;
         b.type = BlockType::Paragraph;
-        InlineResult inl = ParseInline(para);
+        std::vector<size_t> cs = ContigCs(paraBase, para.size());
+        InlineResult inl = ParseInline(para, &cs, true);
         b.text = inl.text;
         b.spans = inl.spans;
+        b.editable = true;
+        b.srcBegin = paraBase;
+        b.srcEnd = paraBase + para.size();
+        b.plainToSrc = BuildBoundaryMap(inl, paraBase);
+        b.plainSrcBegin = inl.pos;
+        b.plainSrcEnd = inl.posEnd;
         blocks.push_back(b);
     }
 
@@ -733,6 +952,258 @@ std::vector<Block> ParseBlocks(const std::vector<std::wstring>& lines, int depth
 }
 
 }  // namespace
+
+LinePrefix ScanLinePrefix(const std::wstring& source, size_t lineStart) {
+    LinePrefix p;
+    if (lineStart > source.size()) {
+        lineStart = source.size();
+    }
+    size_t le = lineStart;
+    while (le < source.size() && source[le] != L'\n' && source[le] != L'\r') {
+        ++le;
+    }
+    const std::wstring line = source.substr(lineStart, le - lineStart);
+    p.lineStart = lineStart;
+
+    size_t ind = 0;
+    while (ind < line.size() && line[ind] == L' ') {
+        ++ind;
+    }
+    p.indentEnd = p.quoteEnd = p.tagBegin = p.tagEnd = lineStart + ind;
+    if (ind >= 4) {
+        return p;   // 4 空格以上按缩进代码块
+    }
+
+    // 引用前缀：可多层 "> "
+    size_t q = ind;
+    bool quoted = false;
+    while (q < line.size()) {
+        size_t t = q;
+        while (t < line.size() && line[t] == L' ') {
+            ++t;
+        }
+        if (t < line.size() && line[t] == L'>') {
+            ++t;
+            if (t < line.size() && line[t] == L' ') {
+                ++t;
+            }
+            q = t;
+            quoted = true;
+        } else {
+            break;
+        }
+    }
+    if (quoted) {
+        p.quoteEnd = lineStart + q;
+    } else {
+        p.quoteEnd = lineStart + ind;
+        q = ind;
+    }
+    size_t tagPos = q;
+    if (quoted) {
+        while (tagPos < line.size() && line[tagPos] == L' ') {
+            ++tagPos;
+        }
+    }
+    p.tagBegin = p.tagEnd = lineStart + tagPos;
+    const std::wstring rest = line.substr(tagPos);
+    if (rest.empty()) {
+        return p;
+    }
+
+    const int level = HeadingLevel(rest);
+    if (level > 0) {
+        size_t e = 0;
+        while (e < rest.size() && rest[e] == L'#') {
+            ++e;
+        }
+        while (e < rest.size() && (rest[e] == L' ' || rest[e] == L'\t')) {
+            ++e;
+        }
+        p.kind = LineTagKind::Heading;
+        p.level = level;
+        p.tagEnd = lineStart + tagPos + e;
+        return p;
+    }
+    if (IsRule(rest)) {
+        p.kind = LineTagKind::Rule;
+        p.tagEnd = lineStart + line.size();
+        return p;
+    }
+    {
+        wchar_t fch = 0;
+        std::wstring lang;
+        if (ParseFenceOpen(rest, &fch, &lang)) {
+            p.kind = LineTagKind::Fence;
+            p.tagEnd = lineStart + line.size();
+            return p;
+        }
+    }
+    const ListMark mark = ParseListMark(rest);
+    if (mark.ok) {
+        p.kind = mark.task ? LineTagKind::Task
+                           : (mark.ordered ? LineTagKind::Ordered : LineTagKind::Unordered);
+        p.level = mark.ordered ? mark.number : 0;
+        p.listLevel = mark.indentLevel;
+        p.tagEnd = lineStart + tagPos + mark.contentStart;
+        if (mark.ordered) {
+            size_t k = 0;
+            while (k < rest.size() && std::iswdigit(rest[k])) {
+                ++k;
+            }
+            if (k < rest.size()) {
+                p.orderedDelim = rest[k];
+            }
+        }
+    }
+    return p;
+}
+
+namespace {
+
+bool TableStartsAt(const std::vector<std::wstring>& lines, size_t i) {
+    std::vector<int> aligns;
+    if (i + 1 >= lines.size() || lines[i].find(L'|') == kNoPos) {
+        return false;
+    }
+    if (!ParseTableDelimiter(lines[i + 1], &aligns)) {
+        return false;
+    }
+    const auto header = SplitCells(lines[i]);
+    return !header.empty() && header.size() == aligns.size();
+}
+
+}  // namespace
+
+bool FindSourceBlockSpan(const std::wstring& source, size_t pos, SourceRange* out) {
+    std::vector<SrcLine> srcLines = SplitLines(source);
+    if (srcLines.empty()) {
+        return false;
+    }
+    std::vector<std::wstring> lines;
+    std::vector<size_t> starts;
+    lines.reserve(srcLines.size());
+    starts.reserve(srcLines.size());
+    for (const auto& sl : srcLines) {
+        lines.push_back(sl.text);
+        starts.push_back(sl.start);
+    }
+    const size_t end = lines.size();
+
+    size_t target = end;
+    for (size_t k = 0; k < end; ++k) {
+        const size_t ls = starts[k];
+        const size_t le = ls + lines[k].size();
+        if (pos < ls) {
+            target = k;
+            break;
+        }
+        if (pos <= le) {
+            target = k;
+            break;
+        }
+    }
+    if (target == end) {
+        target = end - 1;
+    }
+
+    bool havePrev = false;
+    size_t prevB = 0;
+    size_t prevE = 0;
+    bool haveNext = false;
+    size_t nextB = 0;
+    size_t nextE = 0;
+
+    size_t i = 0;
+    while (i < end) {
+        if (IsBlank(lines[i])) {
+            ++i;
+            continue;
+        }
+        const size_t b = i;
+        size_t e = i;
+        wchar_t fence = 0;
+        std::wstring lang;
+        if (ParseFenceOpen(lines[i], &fence, &lang)) {
+            ++i;
+            while (i < end && !IsFenceClose(lines[i], fence)) {
+                ++i;
+            }
+            if (i < end) {
+                ++i;
+            }
+            e = i - 1;
+        } else if (HeadingLevel(lines[i]) > 0) {
+            ++i;
+            e = i - 1;
+        } else if (IsRule(lines[i])) {
+            ++i;
+            e = i - 1;
+        } else if (TableStartsAt(lines, i)) {
+            i += 2;
+            while (i < end && !IsBlank(lines[i]) && lines[i].find(L'|') != kNoPos) {
+                ++i;
+            }
+            e = i - 1;
+        } else if (IsQuoteLine(lines[i])) {
+            while (i < end && IsQuoteLine(lines[i])) {
+                ++i;
+            }
+            e = i - 1;
+        } else if (ParseListMark(lines[i]).ok) {
+            while (i < end) {
+                if (!ParseListMark(lines[i]).ok) {
+                    break;
+                }
+                ++i;
+                while (i < end && !IsBlank(lines[i]) && !StartsNewBlock(lines, i, end)) {
+                    ++i;
+                }
+            }
+            e = i - 1;
+        } else if (LeadingSpaces(lines[i]) >= 4) {
+            while (i < end && (IsBlank(lines[i]) || LeadingSpaces(lines[i]) >= 4)) {
+                ++i;
+            }
+            e = i - 1;
+            while (e > b && IsBlank(lines[e])) {
+                --e;
+            }
+        } else {
+            ++i;
+            while (i < end && !StartsNewBlock(lines, i, end)) {
+                ++i;
+            }
+            e = i - 1;
+        }
+
+        if (target >= b && target <= e) {
+            out->begin = starts[b];
+            out->end = starts[e] + lines[e].size();
+            return true;
+        }
+        if (e < target) {
+            havePrev = true;
+            prevB = b;
+            prevE = e;
+        } else if (b > target && !haveNext) {
+            haveNext = true;
+            nextB = b;
+            nextE = e;
+        }
+    }
+    if (havePrev) {
+        out->begin = starts[prevB];
+        out->end = starts[prevE] + lines[prevE].size();
+        return true;
+    }
+    if (haveNext) {
+        out->begin = starts[nextB];
+        out->end = starts[nextE] + lines[nextE].size();
+        return true;
+    }
+    return false;
+}
 
 size_t CountNonSpaceChars(const std::wstring& source) {
     size_t n = 0;
@@ -747,8 +1218,16 @@ size_t CountNonSpaceChars(const std::wstring& source) {
 Document ParseMarkdown(const std::wstring& source) {
     Document doc;
     doc.charCount = CountNonSpaceChars(source);
-    std::vector<std::wstring> lines = SplitLines(source);
-    doc.blocks = ParseBlocks(lines, 0);
+    std::vector<SrcLine> srcLines = SplitLines(source);
+    std::vector<std::wstring> lines;
+    std::vector<size_t> starts;
+    lines.reserve(srcLines.size());
+    starts.reserve(srcLines.size());
+    for (const auto& sl : srcLines) {
+        lines.push_back(sl.text);
+        starts.push_back(sl.start);
+    }
+    doc.blocks = ParseBlocks(lines, starts, 0, &doc.truncated);
     return doc;
 }
 

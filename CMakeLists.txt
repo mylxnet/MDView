@@ -8,6 +8,7 @@ project(MDView VERSION ${MDVIEW_VERSION} LANGUAGES CXX RC)
 
 add_executable(MDView WIN32
     app/main.cpp
+    app/edit.cpp
     app/gfx.cpp
     app/layout.cpp
     app/menu.cpp

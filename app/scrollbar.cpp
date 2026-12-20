@@ -45,18 +45,18 @@ float ScrollYFromThumb(const Scrollbar& bar, float thumbTop, float viewportHeigh
 }
 
 void ScrollbarDraw(ID2D1HwndRenderTarget* rt, const Scrollbar& bar, Gfx& gfx, float clientWidth,
-                   float clientHeight) {
+                   float top, float height) {
     if (!bar.visible) {
         return;
     }
     const float left = clientWidth - Scrollbar::kWidth;
 
     if (gfx.bScrollTrack) {
-        rt->FillRectangle(D2D1::RectF(left, 0.0f, clientWidth, clientHeight),
+        rt->FillRectangle(D2D1::RectF(left, top, clientWidth, top + height),
                           gfx.bScrollTrack.Get());
     }
     if (gfx.bScrollThumbHot && gfx.bRule) {
-        rt->FillRectangle(D2D1::RectF(left, 0.0f, left + 1.0f, clientHeight), gfx.bRule.Get());
+        rt->FillRectangle(D2D1::RectF(left, top, left + 1.0f, top + height), gfx.bRule.Get());
     }
 
     ID2D1Brush* thumb = (bar.hover || bar.dragging) && gfx.bScrollThumbHot
@@ -66,8 +66,8 @@ void ScrollbarDraw(ID2D1HwndRenderTarget* rt, const Scrollbar& bar, Gfx& gfx, fl
         return;
     }
     const float inset = 3.0f;
-    D2D1_RECT_F rect = D2D1::RectF(left + inset, bar.thumbTop + inset, clientWidth - inset,
-                                   bar.thumbTop + bar.thumbHeight - inset);
+    D2D1_RECT_F rect = D2D1::RectF(left + inset, top + bar.thumbTop + inset, clientWidth - inset,
+                                   top + bar.thumbTop + bar.thumbHeight - inset);
     if (rect.bottom > rect.top) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(rect, 3.5f, 3.5f), thumb);
     }

@@ -45,6 +45,14 @@ struct LayoutBlock {
     std::vector<float> colWidths;
     std::vector<float> rowHeights;
     float tableWidth = 0.0f;
+
+    // 源码位置映射（标题、段落、列表项、围栏代码块可编辑）
+    bool editable = false;
+    size_t srcBegin = 0;
+    size_t srcEnd = 0;
+    std::vector<size_t> plainToSrc;
+    std::vector<size_t> plainSrcBegin;
+    std::vector<size_t> plainSrcEnd;
 };
 
 struct QuoteBar {

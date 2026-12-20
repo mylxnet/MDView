@@ -35,7 +35,7 @@ struct Selection {
     void Normalized(TextPos* from, TextPos* to) const;
 };
 
-// 屏幕坐标命中到文字位置
+// 屏幕坐标命中到文字位置（布局坐标已含顶部菜单栏偏移，py 直接用客户区 DIP）
 bool HitTestText(const LayoutDoc& lay, float contentX, float scrollY, float px, float py,
                  TextPos* out);
 

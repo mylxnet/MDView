@@ -279,6 +279,90 @@ int main() {
               "P24 标题结尾 # 被清理");
     }
 
+    // M01 行标签扫描
+    {
+        bool ok = true;
+        {
+            LinePrefix p = ScanLinePrefix(L"plain text", 0);
+            ok = ok && p.kind == LineTagKind::None && p.tagBegin == 0 && p.tagEnd == 0;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"## title", 0);
+            ok = ok && p.kind == LineTagKind::Heading && p.level == 2 && p.tagBegin == 0 &&
+                 p.tagEnd == 3;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"  - item", 0);
+            ok = ok && p.kind == LineTagKind::Unordered && p.indentEnd == 2 &&
+                 p.tagBegin == 2 && p.tagEnd == 4;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"3) item", 0);
+            ok = ok && p.kind == LineTagKind::Ordered && p.level == 3 && p.orderedDelim == L')' &&
+                 p.tagEnd == 3;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"- [x] done", 0);
+            ok = ok && p.kind == LineTagKind::Task && p.tagEnd == 6;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"> > - nested", 0);
+            ok = ok && p.kind == LineTagKind::Unordered && p.quoteEnd == 4 && p.tagBegin == 4 &&
+                 p.tagEnd == 6;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"---", 0);
+            ok = ok && p.kind == LineTagKind::Rule && p.tagBegin == 0 && p.tagEnd == 3;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"```c", 0);
+            ok = ok && p.kind == LineTagKind::Fence;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"    code", 0);
+            ok = ok && p.kind == LineTagKind::None && p.indentEnd == 4;
+        }
+        {
+            LinePrefix p = ScanLinePrefix(L"#nospace", 0);
+            ok = ok && p.kind == LineTagKind::None;
+        }
+        Check(ok, "M01 行标签扫描 ScanLinePrefix");
+    }
+
+    // M02 顶层块源码范围
+    {
+        bool ok = true;
+        SourceRange r{};
+        {
+            std::wstring src = L"# T\n\n```c\nint a;\n```\n\npara\n";
+            ok = ok && FindSourceBlockSpan(src, src.find(L"int a"), &r) && r.begin == 5 &&
+                 r.end == 20;
+        }
+        {
+            std::wstring src = L"line1\nline2\n\nnext\n";
+            ok = ok && FindSourceBlockSpan(src, 2, &r) && r.begin == 0 && r.end == 11;
+            ok = ok && FindSourceBlockSpan(src, 12, &r) && r.begin == 0 && r.end == 11;
+        }
+        {
+            std::wstring src = L"- a\n- b\n\npara\n";
+            ok = ok && FindSourceBlockSpan(src, 5, &r) && r.begin == 0 && r.end == 7;
+        }
+        {
+            std::wstring src = L"> q\n> r\n\nx\n";
+            ok = ok && FindSourceBlockSpan(src, 5, &r) && r.begin == 0 && r.end == 7;
+        }
+        {
+            std::wstring src = L"---\n\nx\n";
+            ok = ok && FindSourceBlockSpan(src, 1, &r) && r.begin == 0 && r.end == 3;
+        }
+        {
+            std::wstring src = L"| a | b |\n|---|---|\n| 1 | 2 |\n\nx\n";
+            ok = ok && FindSourceBlockSpan(src, src.find(L"| 1"), &r) && r.begin == 0 &&
+                 r.end == 29;
+        }
+        Check(ok, "M02 顶层块源码范围 FindSourceBlockSpan");
+    }
+
     std::printf("\n结果：通过 %d 项，失败 %d 项\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

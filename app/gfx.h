@@ -27,6 +27,7 @@ constexpr float kColumnWidth = 860.0f;
 constexpr float kPageTop = 36.0f;
 constexpr float kPageBottom = 40.0f;
 constexpr float kStatusHeight = 26.0f;
+constexpr float kMenuBarHeight = 28.0f;   // 顶部菜单栏高度（DIP，不随缩放变化）
 }  // namespace metrics
 
 struct Gfx {

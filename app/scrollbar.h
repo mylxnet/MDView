@@ -35,7 +35,8 @@ float ScrollbarRatio(const Scrollbar& bar);
 float ScrollYFromThumb(const Scrollbar& bar, float thumbTop, float viewportHeight,
                        float contentHeight);
 
+// 在客户区 y ∈ [top, top + height] 内绘制滚动条
 void ScrollbarDraw(ID2D1HwndRenderTarget* rt, const Scrollbar& bar, Gfx& gfx, float clientWidth,
-                   float clientHeight);
+                   float top, float height);
 
 }  // namespace mdv

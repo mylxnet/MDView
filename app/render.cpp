@@ -140,8 +140,8 @@ void DrawCopyIcon(ID2D1HwndRenderTarget* rt, const D2D1_RECT_F& r, Gfx& g, bool 
     }
 }
 
-void DrawCodeBlock(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, float x, float top,
-                   float width, bool hover, bool copied) {
+void DrawCodeBlockBg(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, float x,
+                     float top, float width) {
     D2D1_RECT_F rect = D2D1::RectF(x, top, x + width, top + lb.height);
     if (g.bCodeBg) {
         rt->FillRoundedRectangle(D2D1::RoundedRect(rect, 4.0f, 4.0f), g.bCodeBg.Get());
@@ -149,12 +149,17 @@ void DrawCodeBlock(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, flo
     if (g.bCodeBorder) {
         rt->DrawRoundedRectangle(D2D1::RoundedRect(rect, 4.0f, 4.0f), g.bCodeBorder.Get(), 1.0f);
     }
+}
+
+void DrawCodeBlockFg(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, float x,
+                     float top, float width, bool hover, bool copied) {
     DrawTextLayout(rt, lb.layout.Get(), x + kCodePadH * g.zoom,
                    top + kCodePadV * g.zoom, g.bText.Get());
     DrawCopyIcon(rt, CodeCopyRect(x, top, width, g.zoom), g, hover, copied);
 }
 
-void DrawTable(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, float x, float top) {
+// 表格背景：表头底色 + 单元格行内代码底色（选区画在背景之后、文字之前）
+void DrawTableBg(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, float x, float top) {
     float y = top;
     for (size_t r = 0; r < lb.cells.size(); ++r) {
         float rowH = lb.rowHeights[r];
@@ -163,12 +168,24 @@ void DrawTable(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, float x
         }
         float cx = x;
         for (size_t j = 0; j < lb.cells[r].size(); ++j) {
-            float cw = lb.colWidths[j];
             if (r < lb.cellCodeSpans.size() && j < lb.cellCodeSpans[r].size()) {
                 DrawCodeRuns(rt, lb.cells[r][j].Get(), lb.cellCodeSpans[r][j],
                              cx + kCellPadH * g.zoom, y + kCellPadV * g.zoom,
                              g.BaselineOf(g.CellSize()), g);
             }
+            cx += lb.colWidths[j];
+        }
+        y += rowH;
+    }
+}
+
+void DrawTableFg(ID2D1HwndRenderTarget* rt, const LayoutBlock& lb, Gfx& g, float x, float top) {
+    float y = top;
+    for (size_t r = 0; r < lb.cells.size(); ++r) {
+        float rowH = lb.rowHeights[r];
+        float cx = x;
+        for (size_t j = 0; j < lb.cells[r].size(); ++j) {
+            float cw = lb.colWidths[j];
             DrawTextLayout(rt, lb.cells[r][j].Get(), cx + kCellPadH * g.zoom,
                            y + kCellPadV * g.zoom, g.bText.Get());
             if (g.bTableBorder) {
@@ -225,20 +242,52 @@ float ContentOriginX(const LayoutDoc& lay, const Scrollbar& bar, float clientWid
     return std::max(24.0f, (viewportW - lay.contentWidth) * 0.5f);
 }
 
+// 编辑光标：在文本版面里取字符位置，画一条竖线
+void DrawCaret(ID2D1HwndRenderTarget* rt, const LayoutDoc& lay, Gfx& gfx, float contentX,
+               float scrollY, size_t block, size_t offset) {
+    if (block >= lay.blocks.size() || !gfx.bText) {
+        return;
+    }
+    const LayoutBlock& lb = lay.blocks[block];
+    if (!lb.layout) {
+        // 空行占位块（段末回车 / 段尾段内换行产生的空行）：按行高画光标
+        if (gfx.bText) {
+            const float x = contentX + lb.indent + lb.textX;
+            const float top = lb.y - scrollY + lb.textTop;
+            rt->FillRectangle(D2D1::RectF(x, top, x + 1.5f, top + std::max(lb.height, 4.0f)),
+                              gfx.bText.Get());
+        }
+        return;
+    }
+    offset = std::min(offset, lb.text.size());
+    FLOAT cx = 0.0f;
+    FLOAT cy = 0.0f;
+    DWRITE_HIT_TEST_METRICS m{};
+    if (FAILED(lb.layout->HitTestTextPosition(static_cast<UINT32>(offset), FALSE, &cx, &cy, &m))) {
+        return;
+    }
+    const float x = contentX + lb.indent + lb.textX + cx;
+    const float top = lb.y - scrollY + lb.textTop + cy;
+    const float bottom = top + std::max(m.height, 4.0f);
+    rt->FillRectangle(D2D1::RectF(x, top, x + 1.5f, bottom), gfx.bText.Get());
+}
+
 void RenderDocument(ID2D1HwndRenderTarget* rt, const LayoutDoc& lay, Gfx& gfx,
                     const Selection& sel, const Scrollbar& bar, float scrollY,
-                    float clientWidth, float clientHeight, int hoverCode, int copiedCode) {
-    const float viewportH = clientHeight - metrics::kStatusHeight;
+                    float clientWidth, float clientHeight, int hoverCode, int copiedCode,
+                    bool showCaret, size_t caretBlock, size_t caretOffset) {
+    const float viewportTop = metrics::kMenuBarHeight;
+    const float viewportH = clientHeight - metrics::kMenuBarHeight - metrics::kStatusHeight;
 
     if (!lay.valid) {
-        ScrollbarDraw(rt, bar, gfx, clientWidth, viewportH);
+        ScrollbarDraw(rt, bar, gfx, clientWidth, viewportTop, viewportH);
         return;
     }
 
     const float contentX = ContentOriginX(lay, bar, clientWidth);
     const float viewportW = clientWidth - (bar.visible ? Scrollbar::kWidth : 0.0f);
 
-    D2D1_RECT_F clip = D2D1::RectF(0.0f, 0.0f, viewportW, viewportH);
+    D2D1_RECT_F clip = D2D1::RectF(0.0f, viewportTop, viewportW, viewportTop + viewportH);
     rt->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
 
     // 引用竖线
@@ -254,8 +303,47 @@ void RenderDocument(ID2D1HwndRenderTarget* rt, const LayoutDoc& lay, Gfx& gfx,
         }
     }
 
+    // 第一遍：块背景（行内代码底色、代码块底色与边框、表格表头与单元格底色、分割线）
+    for (size_t bi = 0; bi < lay.blocks.size(); ++bi) {
+        const LayoutBlock& lb = lay.blocks[bi];
+        float top = lb.y - scrollY;
+        if (top + lb.height < -8.0f || top > clientHeight + 8.0f) {
+            continue;
+        }
+        float x = contentX + lb.indent;
+        switch (lb.type) {
+        case BlockType::Heading:
+        case BlockType::Paragraph:
+            DrawCodeRuns(rt, lb.layout.Get(), lb.codeSpans, x + lb.textX, top + lb.textTop,
+                         lb.baseline, gfx);
+            break;
+        case BlockType::ListItem:
+            if (!lb.task) {
+                DrawCodeRuns(rt, lb.layout.Get(), lb.codeSpans, x + lb.textX, top + lb.textTop,
+                             lb.baseline, gfx);
+            }
+            break;
+        case BlockType::CodeBlock:
+            DrawCodeBlockBg(rt, lb, gfx, x, top, lay.contentWidth - lb.indent);
+            break;
+        case BlockType::Table:
+            DrawTableBg(rt, lb, gfx, x, top);
+            break;
+        case BlockType::Rule:
+            if (gfx.bRule) {
+                rt->FillRectangle(D2D1::RectF(x, top, x + lay.contentWidth - lb.indent, top + 1.0f),
+                                  gfx.bRule.Get());
+            }
+            break;
+        case BlockType::Quote:
+            break;
+        }
+    }
+
+    // 选区在块背景之上、文字之下
     DrawSelection(rt, lay, gfx, sel, contentX, scrollY);
 
+    // 第二遍：文字与前景
     for (size_t bi = 0; bi < lay.blocks.size(); ++bi) {
         const LayoutBlock& lb = lay.blocks[bi];
         float top = lb.y - scrollY;
@@ -269,45 +357,32 @@ void RenderDocument(ID2D1HwndRenderTarget* rt, const LayoutDoc& lay, Gfx& gfx,
         switch (lb.type) {
         case BlockType::Heading:
         case BlockType::Paragraph:
-            DrawCodeRuns(rt, lb.layout.Get(), lb.codeSpans, x + lb.textX, top + lb.textTop,
-                         lb.baseline, gfx);
             DrawTextLayout(rt, lb.layout.Get(), x, top, textBrush);
             break;
 
         case BlockType::ListItem: {
             if (lb.task) {
                 DrawTaskBox(rt, lb, gfx, x, top);
-                if (lb.taskDone && gfx.bDim) {
-                    DrawTextLayout(rt, lb.layout.Get(), x + lb.markerWidth, top,
-                                   gfx.bText.Get());
-                } else {
-                    DrawTextLayout(rt, lb.layout.Get(), x + lb.markerWidth, top,
-                                   gfx.bText.Get());
-                }
+                DrawTextLayout(rt, lb.layout.Get(), x + lb.markerWidth, top,
+                               gfx.bText.Get());
             } else {
                 DrawTextLayout(rt, lb.marker.Get(), x, top, textBrush);
                 // 列表项：textX 已包含标记宽度，不能再加 markerWidth
-                DrawCodeRuns(rt, lb.layout.Get(), lb.codeSpans, x + lb.textX, top + lb.textTop,
-                             lb.baseline, gfx);
                 DrawTextLayout(rt, lb.layout.Get(), x + lb.markerWidth, top, textBrush);
             }
             break;
         }
 
         case BlockType::CodeBlock:
-            DrawCodeBlock(rt, lb, gfx, x, top, lay.contentWidth - lb.indent,
-                          hoverCode == static_cast<int>(bi), copiedCode == static_cast<int>(bi));
+            DrawCodeBlockFg(rt, lb, gfx, x, top, lay.contentWidth - lb.indent,
+                            hoverCode == static_cast<int>(bi), copiedCode == static_cast<int>(bi));
             break;
 
         case BlockType::Table:
-            DrawTable(rt, lb, gfx, x, top);
+            DrawTableFg(rt, lb, gfx, x, top);
             break;
 
         case BlockType::Rule:
-            if (gfx.bRule) {
-                rt->FillRectangle(D2D1::RectF(x, top, x + lay.contentWidth - lb.indent, top + 1.0f),
-                                  gfx.bRule.Get());
-            }
             break;
 
         case BlockType::Quote:
@@ -315,9 +390,59 @@ void RenderDocument(ID2D1HwndRenderTarget* rt, const LayoutDoc& lay, Gfx& gfx,
         }
     }
 
+    if (showCaret) {
+        DrawCaret(rt, lay, gfx, contentX, scrollY, caretBlock, caretOffset);
+    }
+
     rt->PopAxisAlignedClip();
 
-    ScrollbarDraw(rt, bar, gfx, clientWidth, viewportH);
+    ScrollbarDraw(rt, bar, gfx, clientWidth, viewportTop, viewportH);
+}
+
+int MenuBarHit(float x, float y) {
+    if (y < 0.0f || y >= metrics::kMenuBarHeight || x < 0.0f) {
+        return -1;
+    }
+    const int idx = static_cast<int>(x / kMenuButtonWidth);
+    return idx >= 0 && idx < 4 ? idx : -1;
+}
+
+void RenderMenuBar(ID2D1HwndRenderTarget* rt, Gfx& gfx, float clientWidth, int hover, int open) {
+    const float h = metrics::kMenuBarHeight;
+    if (gfx.bStatusBg) {
+        rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, clientWidth, h), gfx.bStatusBg.Get());
+    }
+    if (gfx.bRule) {
+        rt->FillRectangle(D2D1::RectF(0.0f, h - 1.0f, clientWidth, h), gfx.bRule.Get());
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (i == hover || i == open) {
+            ID2D1Brush* fill = gfx.bCodeChipBg ? gfx.bCodeChipBg.Get() : gfx.bStatusBg.Get();
+            if (fill) {
+                rt->FillRectangle(D2D1::RectF(i * kMenuButtonWidth, 0.0f,
+                                              (i + 1) * kMenuButtonWidth, h - 1.0f), fill);
+            }
+        }
+    }
+    ComPtr<IDWriteTextFormat> fmt;
+    if (FAILED(gfx.dwrite->CreateTextFormat(L"Microsoft YaHei", nullptr,
+                                            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                            DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"zh-CN",
+                                            fmt.Put()))) {
+        return;
+    }
+    fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    const wchar_t* labels[4] = {L"文件", L"编辑", L"主题", L"帮助"};
+    ID2D1Brush* brush = gfx.bText ? gfx.bText.Get() : gfx.bDim.Get();
+    if (!brush) {
+        return;
+    }
+    for (int i = 0; i < 4; ++i) {
+        rt->DrawTextW(labels[i], static_cast<UINT32>(wcslen(labels[i])), fmt.Get(),
+                      D2D1::RectF(i * kMenuButtonWidth, 0.0f, (i + 1) * kMenuButtonWidth, h - 1.0f),
+                      brush);
+    }
 }
 
 bool StatusSignatureHit(Gfx& gfx, float clientWidth, float clientHeight, float x, float y) {
@@ -332,7 +457,7 @@ bool StatusSignatureHit(Gfx& gfx, float clientWidth, float clientHeight, float x
 
 void RenderStatusBar(ID2D1HwndRenderTarget* rt, Gfx& gfx, const std::wstring& path,
                      size_t charCount, bool hasDoc, int zoomPercent, const std::wstring& version,
-                     float clientWidth, float clientHeight, bool signatureHover) {
+                     float clientWidth, float clientHeight, bool signatureHover, bool truncated) {
     const float top = clientHeight - metrics::kStatusHeight;
     if (gfx.bStatusBg) {
         rt->FillRectangle(D2D1::RectF(0.0f, top, clientWidth, clientHeight), gfx.bStatusBg.Get());
@@ -363,6 +488,9 @@ void RenderStatusBar(ID2D1HwndRenderTarget* rt, Gfx& gfx, const std::wstring& pa
     // 中：字数
     if (hasDoc && gfx.bDim) {
         std::wstring count = std::to_wstring(charCount) + L" 字";
+        if (truncated) {
+            count += L"（已截断，另存前请用源码编辑）";
+        }
         rt->DrawTextW(count.c_str(), static_cast<UINT32>(count.size()), fmt.Get(),
                       D2D1::RectF(clientWidth * 0.55f, textTop, clientWidth * 0.72f, textBottom),
                       gfx.bDim.Get());
@@ -402,7 +530,7 @@ void RenderEmptyState(ID2D1HwndRenderTarget* rt, Gfx& gfx, const std::wstring& l
     }
     format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    float y = size.height * 0.4f;
+    float y = metrics::kMenuBarHeight + (size.height - metrics::kMenuBarHeight) * 0.4f;
     if (gfx.bDim) {
         rt->DrawTextW(line1.c_str(), static_cast<UINT32>(line1.size()), format.Get(),
                       D2D1::RectF(0.0f, y, size.width, y + 26.0f), gfx.bDim.Get());

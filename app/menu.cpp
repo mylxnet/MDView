@@ -30,6 +30,10 @@ struct MenuState {
     int hovered = -1;
     int result = 0;
     bool done = false;
+    bool pressInside = false;   // 本次按键是在菜单显示之后按下的（忽略打开菜单那次点击的抬起）
+    bool active = false;        // 菜单已激活过，才在失活时关闭
+    bool hasCheck = false;
+    int checkCol = 0;
     std::vector<RECT> itemRects;   // 与 entries 一一对应；分隔线为高度为 0 的空矩形
     HFONT font = nullptr;
 };
@@ -52,6 +56,15 @@ void LayoutMenu() {
     int width = Scaled(150);
     int height = Scaled(6);
 
+    g_menu.hasCheck = false;
+    for (const auto& e : *g_menu.entries) {
+        if (!e.separator && e.checked) {
+            g_menu.hasCheck = true;
+            break;
+        }
+    }
+    g_menu.checkCol = g_menu.hasCheck ? Scaled(22) : 0;
+
     for (const auto& e : *g_menu.entries) {
         if (e.separator) {
             height += sepH;
@@ -59,7 +72,7 @@ void LayoutMenu() {
         }
         SIZE ts{};
         GetTextExtentPoint32W(dc, e.text.c_str(), static_cast<int>(e.text.size()), &ts);
-        int need = ts.cx + padX * 2;
+        int need = ts.cx + padX * 2 + g_menu.checkCol;
         if (!e.shortcut.empty()) {
             SIZE ss{};
             GetTextExtentPoint32W(dc, e.shortcut.c_str(), static_cast<int>(e.shortcut.size()),
@@ -148,9 +161,22 @@ void PaintMenu(HWND hwnd) {
             DeleteObject(none);
         }
 
+        if (g_menu.hasCheck && e.checked) {
+            const int cx0 = item.left + padX;
+            const int cy0 = (r.top + r.bottom) / 2;
+            HPEN pen = CreatePen(PS_SOLID, std::max(1, Scaled(2)),
+                                 e.enabled ? g_menu.palette.text : g_menu.palette.disabled);
+            HGDIOBJ oldPen = SelectObject(mem, pen);
+            MoveToEx(mem, cx0, cy0, nullptr);
+            LineTo(mem, cx0 + Scaled(4), cy0 + Scaled(4));
+            LineTo(mem, cx0 + Scaled(11), cy0 - Scaled(5));
+            SelectObject(mem, oldPen);
+            DeleteObject(pen);
+        }
+
         SetTextColor(mem, e.enabled ? g_menu.palette.text : g_menu.palette.disabled);
         RECT tr = item;
-        tr.left += padX - Scaled(4);
+        tr.left += padX - Scaled(4) + g_menu.checkCol;
         DrawTextW(mem, e.text.c_str(), -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         if (!e.shortcut.empty()) {
@@ -230,7 +256,20 @@ LRESULT CALLBACK MenuProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
 
+    case WM_LBUTTONDOWN: {
+        // 菜单打开后，按键会因捕获送到这里；用它区分真正的点击与打开菜单那次点击的抬起
+        g_menu.pressInside = true;
+        g_menu.hovered = HitItem(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        InvalidateRect(hwnd, nullptr, FALSE);
+        SetCapture(hwnd);
+        return 0;
+    }
+
     case WM_LBUTTONUP: {
+        if (!g_menu.pressInside) {
+            return 0;   // 打开菜单的那次点击松开：保持菜单打开
+        }
+        g_menu.pressInside = false;
         int idx = HitItem(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         if (idx >= 0) {
             Activate(hwnd, idx);
@@ -240,8 +279,15 @@ LRESULT CALLBACK MenuProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
 
+    case WM_RBUTTONDOWN:
+        g_menu.pressInside = true;
+        return 0;
+
     case WM_RBUTTONUP:
-        g_menu.done = true;
+        if (g_menu.pressInside) {
+            g_menu.pressInside = false;
+            g_menu.done = true;
+        }
         return 0;
 
     case WM_MOUSEWHEEL:
@@ -274,7 +320,12 @@ LRESULT CALLBACK MenuProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_ACTIVATE:
         if (LOWORD(wp) == WA_INACTIVE) {
-            g_menu.done = true;
+            if (g_menu.active) {
+                g_menu.done = true;
+            }
+            g_menu.active = false;
+        } else {
+            g_menu.active = true;
         }
         return 0;
 
@@ -311,6 +362,8 @@ int ShowAppMenu(HWND owner, bool dark, const std::vector<MenuEntry>& entries, PO
     g_menu.hovered = -1;
     g_menu.result = 0;
     g_menu.done = false;
+    g_menu.pressInside = false;
+    g_menu.active = false;
 
     if (dark) {
         g_menu.palette = Palette{0x161B22, 0x30363D, 0xE6EDF3, 0x6E7681, 0x21262D};
@@ -363,17 +416,21 @@ int ShowAppMenu(HWND owner, bool dark, const std::vector<MenuEntry>& entries, PO
         SetWindowRgn(hwnd, region, TRUE);   // 系统接管 region 的释放
     }
 
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
-    SetCapture(hwnd);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     UpdateWindow(hwnd);
     SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    SetCapture(hwnd);
 
     MSG msg;
-    while (!g_menu.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    BOOL got = 0;
+    bool sawQuit = false;
+    while (!g_menu.done && (got = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+    if (got == 0) {
+        sawQuit = true;
     }
 
     ReleaseCapture();
@@ -383,6 +440,9 @@ int ShowAppMenu(HWND owner, bool dark, const std::vector<MenuEntry>& entries, PO
     g_menu.entries = nullptr;
     g_menu.itemRects.clear();
 
+    if (sawQuit) {
+        PostQuitMessage(static_cast<int>(msg.wParam));
+    }
     return g_menu.result;
 }
 

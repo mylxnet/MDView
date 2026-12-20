@@ -17,6 +17,7 @@ struct MenuEntry {
     int id = 0;
     bool enabled = true;
     bool separator = false;
+    bool checked = false;
 };
 
 // 在屏幕坐标 screenPt 弹出菜单，返回选中的 id；未选中返回 0

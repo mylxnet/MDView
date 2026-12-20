@@ -58,6 +58,14 @@ struct Block {
     std::vector<std::vector<TableCell>> rows;   // 表格：行 × 单元格
     std::vector<int> aligns;                    // 0 左、1 中、2 右
     std::vector<Block> children;                // 引用内的子块
+
+    // 源码位置映射（v0.2.0）：标题、段落、列表项、围栏代码块可编辑，偏移基于规范化 LF 源码
+    bool editable = false;
+    size_t srcBegin = 0;                        // 可编辑内容在源码中的起点
+    size_t srcEnd = 0;                          // 可编辑内容在源码中的终点（不含行尾换行）
+    std::vector<size_t> plainToSrc;             // 渲染文本每个边界的源码偏移，大小 = text.size() + 1
+    std::vector<size_t> plainSrcBegin;          // 渲染文本每个字符的源码起点
+    std::vector<size_t> plainSrcEnd;            // 渲染文本每个字符的源码终点
 };
 
 struct Document {

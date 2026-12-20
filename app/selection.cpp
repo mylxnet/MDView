@@ -115,7 +115,10 @@ bool HitTestText(const LayoutDoc& lay, float contentX, float scrollY, float px, 
 
     for (size_t i = 0; i < lay.blocks.size(); ++i) {
         const LayoutBlock& lb = lay.blocks[i];
-        if (y < lb.y || y >= lb.y + lb.height) {
+        // 分割线只占 1 DIP 高，命中带向上下各扩 8 DIP，便于点中
+        const float hitTop = (lb.type == BlockType::Rule) ? lb.y - 8.0f : lb.y;
+        const float hitBottom = (lb.type == BlockType::Rule) ? lb.y + lb.height + 8.0f : lb.y + lb.height;
+        if (y < hitTop || y >= hitBottom) {
             continue;
         }
         const float baseX = contentX + lb.indent;
@@ -136,15 +139,35 @@ bool HitTestText(const LayoutDoc& lay, float contentX, float scrollY, float px, 
         return true;
     }
 
-    // 落在段落之外：取最近的一端
+    // 首块上方
     if (y < lay.blocks.front().y) {
         out->block = 0;
         out->offset = 0;
-    } else {
+        return true;
+    }
+    // 末块下方
+    if (y >= lay.blocks.back().y + lay.blocks.back().height) {
         out->block = lay.blocks.size() - 1;
         out->offset = lay.blocks.back().text.size();
+        return true;
     }
-    return true;
+    // 块间空隙：吸附到上下相邻块中更近的一端
+    for (size_t i = 0; i < lay.blocks.size(); ++i) {
+        const LayoutBlock& lb = lay.blocks[i];
+        if (y < lb.y) {
+            const LayoutBlock& prev = lay.blocks[i - 1];
+            const float gapTop = prev.y + prev.height;
+            if (y - gapTop <= lb.y - y) {
+                out->block = i - 1;
+                out->offset = prev.text.size();
+            } else {
+                out->block = i;
+                out->offset = 0;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 void DrawSelection(ID2D1HwndRenderTarget* rt, const LayoutDoc& lay, Gfx& gfx,

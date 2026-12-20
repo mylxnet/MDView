@@ -120,6 +120,11 @@ HRESULT LayoutBlockList(const std::vector<Block>& blocks, float indent, Ctx& c, 
 
 HRESULT LayoutHeading(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
     Gfx& g = c.gfx;
+    if (b.text.empty()) {
+        // 空标签行（如只打了 "## "）：没有文字布局，按行高占位
+        lb->height = g.HeadingSize(b.level) * 1.35f;
+        return S_OK;
+    }
     float avail = c.width - indent;
     if (avail < 40.0f) {
         avail = 40.0f;
@@ -139,6 +144,10 @@ HRESULT LayoutHeading(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
 
 HRESULT LayoutParagraph(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
     Gfx& g = c.gfx;
+    if (b.text.empty()) {
+        lb->height = g.BodySize() * 2.2f;
+        return S_OK;
+    }
     float avail = c.width - indent;
     if (avail < 40.0f) {
         avail = 40.0f;
@@ -184,6 +193,12 @@ HRESULT LayoutListItem(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
     lb->markerWidth = markerWidth;
     lb->textX = markerWidth;
 
+    if (b.text.empty()) {
+        // 空列表项（如只打了 "- "）：保留标记，按行高占位
+        lb->height = std::max(g.BodySize() * 2.2f, kCheckboxSize * c.zoom);
+        return S_OK;
+    }
+
     float avail = c.width - indent - markerWidth;
     if (avail < 40.0f) {
         avail = 40.0f;
@@ -204,6 +219,10 @@ HRESULT LayoutCode(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
     Gfx& g = c.gfx;
     lb->textX = kCodePadH * c.zoom;
     lb->textTop = kCodePadV * c.zoom;
+    if (b.text.empty()) {
+        lb->height = g.CodeSize() * 1.7f + kCodePadV * c.zoom * 2.0f;
+        return S_OK;
+    }
     float avail = c.width - indent - kCodePadH * c.zoom * 2.0f;
     if (avail < 40.0f) {
         avail = 40.0f;
@@ -337,6 +356,23 @@ HRESULT LayoutTable(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
         }
     }
 
+    // 表格单元格内的链接：把单元格内偏移换算成整块线性偏移
+    for (size_t r = 0; r < b.rows.size(); ++r) {
+        for (size_t j = 0; j < b.rows[r].size() && j < cols; ++j) {
+            const size_t base = lb->cellOffsets[r][j];
+            for (const auto& sp : b.rows[r][j].spans) {
+                if (sp.style == InlineStyle::Link && !sp.url.empty()) {
+                    InlineSpan ls;
+                    ls.begin = base + sp.begin;
+                    ls.end = base + sp.end;
+                    ls.style = sp.style;
+                    ls.url = sp.url;
+                    lb->links.push_back(ls);
+                }
+            }
+        }
+    }
+
     float h = 0.0f;
     for (float rh : lb->rowHeights) {
         h += rh;
@@ -364,6 +400,12 @@ HRESULT LayoutBlockList(const std::vector<Block>& blocks, float indent, Ctx& c, 
         lb.indent = blockIndent;
         lb.dim = inQuote;
         lb.text = b.text;
+        lb.editable = b.editable;
+        lb.srcBegin = b.srcBegin;
+        lb.srcEnd = b.srcEnd;
+        lb.plainToSrc = b.plainToSrc;
+        lb.plainSrcBegin = b.plainSrcBegin;
+        lb.plainSrcEnd = b.plainSrcEnd;
         for (const auto& sp : b.spans) {
             if (sp.style == InlineStyle::Link && !sp.url.empty()) {
                 lb.links.push_back(sp);
@@ -438,7 +480,7 @@ HRESULT BuildLayout(const Document& doc, Gfx& gfx, float columnWidth, LayoutDoc*
     out->contentWidth = columnWidth;
     out->totalHeight = 0.0f;
 
-    Ctx c{gfx, columnWidth, gfx.zoom, out, metrics::kPageTop * gfx.zoom};
+    Ctx c{gfx, columnWidth, gfx.zoom, out, metrics::kPageTop * gfx.zoom + metrics::kMenuBarHeight};
 
     HRESULT hr = LayoutBlockList(doc.blocks, 0.0f, c, false);
     if (FAILED(hr)) {

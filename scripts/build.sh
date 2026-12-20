@@ -11,6 +11,9 @@ SRC=/mnt/e/app/md
 docker run --rm --network host \
   -v "$SRC":/src -w /src "$IMAGE" \
   sh -c 'set -e
+    V=$(cat VERSION)
+    RC_V=$(grep -o "FILEVERSION [0-9,]*" res/app.rc | head -1 | tr -d "FILEVERSION " | tr "," "." | sed "s/\.0$//")
+    if [ "$V" != "$RC_V" ]; then echo "version mismatch: VERSION=$V rc=$RC_V"; exit 1; fi
     cmake -S . -B build -G Ninja \
           -DCMAKE_TOOLCHAIN_FILE=scripts/mingw-x64.cmake \
           -DCMAKE_BUILD_TYPE=Release

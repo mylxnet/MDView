@@ -1,6 +1,6 @@
 # MDView 开发技术文档
 
-> 版本 v0.1.0 · by Mr lin · 文档对应代码分支：main
+> 版本 v0.2.0 · by Mr lin · 最后修改：2026-12-17 · 文档对应代码分支：main
 > 配套：[DESIGN.md](DESIGN.md)（设计方案）· [PROJECT_STATE.md](PROJECT_STATE.md)（状态与交接）
 
 ---
@@ -87,9 +87,10 @@ ls -l dist/MDView.exe
 | `layout.cpp` | `LayoutDocument(Document&, float columnWidth, float zoom)`、块高度、表格列宽、总高度 | 不画 |
 | `render.cpp` | `RenderDocument(ID2D1RenderTarget*, ...)`、裁剪、背景、选区高亮 | 不改模型 |
 | `selection.cpp` | 命中测试、选区区间、取选区文字 | 不管滚动条 |
-| `menu.cpp` | 自绘右键菜单：布局、绘制、命中、键鼠、模态循环 | 颜色由调用方按主题传入 |
+| `menu.cpp` | 自绘弹出菜单（菜单栏与右键标签菜单共用）：布局、绘制（含勾选列）、命中、键鼠、模态循环 | 颜色由调用方按主题传入 |
+| `edit.cpp` | 加载 `Msftedit.dll`、创建 RichEdit 子窗口、主题与字体、文本读写、布局、编辑命令（撤销/剪切/复制/粘贴/全选） | 不管解析与保存 |
 | `scrollbar.cpp` | 轨道与滑块绘制、拖动映射、滚轮步长换算 | 不管内容 |
-| `util.cpp` | 读文件（编码嗅探）、字数统计、路径、错误文案 | — |
+| `util.cpp` | 读文件（编码嗅探并返回原编码）、按原编码原子写盘（临时文件 + `ReplaceFileW`）、文件时间戳、剪贴板、路径 | 不管界面与对话框 |
 
 ---
 
@@ -239,18 +240,26 @@ WM_PAINT:
 | `WM_SIZE` | 更新渲染目标尺寸、重算布局 |
 | `WM_DPICHANGED` | `SetDpi` 重建格式、`SetWindowPos` 采纳建议矩形、重排 |
 | `WM_MOUSEWHEEL` | `scrollY -= delta/120 * 3 * lineHeight`，钳制后重绘 |
-| `WM_KEYDOWN` + Ctrl | `O` 打开、`A` 全选、`C` 复制、`0` 还原缩放 |
-| `WM_CONTEXTMENU` | 正文右键菜单：打开… / 复制 / 全选（状态栏区域不响应） |
+| 加速键表 | 消息循环里 `TranslateAccelerator`：`Ctrl+N` 新建、`Ctrl+O` 打开、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存为、`Ctrl+E` 切换编辑/预览；RichEdit 有焦点时也生效，统一转成 `WM_COMMAND` |
+| `WM_COMMAND` | 加速键命令；RichEdit 的 `EN_CHANGE`（ID 101）：取回文本、置未保存标记、刷新字数 |
+| `WM_KEYDOWN` + Ctrl（预览） | `A` 全选、`C` 复制、`0` 还原缩放；`VK_APPS` / `Shift+F10` 弹标签菜单；编辑模式下主窗口不处理（按键交 RichEdit） |
+| `WM_SYSKEYDOWN` | `Alt+F / E / T / H` 打开顶部菜单栏对应菜单；RichEdit 有焦点时由子类化转发 |
+| `WM_CONTEXTMENU` | 预览：右键标签菜单（加粗 / 斜体 / 删除线 / 行内代码 / 链接… / 图片… / 标题 1–3 / 无序 / 有序 / 任务列表 / 引用 / 代码块 / 分割线，菜单栏与状态栏不响应）；编辑（子类化转来）：同一份标签菜单 |
+| `WM_LBUTTONDOWN` | 顶部菜单栏命中（`MenuBarHit` → `OpenMenuBarMenu`）、代码块复制按钮、滚动条、正文光标 / 选区；菜单栏下方才进入正文逻辑 |
 | `WM_MOUSEMOVE` / `WM_LBUTTONDOWN` | 代码块复制按钮的悬停与点击（`CodeCopyHit`） |
 | `WM_TIMER` | 复制成功后 1.2 秒清除对勾提示 |
-| `WM_KEYDOWN` 无 Ctrl | PageUp/PageDown 翻屏、Home/End 首尾、方向键 40 px |
+| `WM_CHAR` | 渲染视图编辑：可打印字符与 Tab 插入光标处；控制字符忽略（退格 / 回车走 `WM_KEYDOWN`） |
+| `WM_KEYDOWN` 无 Ctrl（渲染视图编辑） | `Backspace` / `Delete` 删除、`Return` 回车分段、`←` / `→` 移光标；光标未激活或编辑模式下不处理 |
+| `WM_KEYDOWN` 无 Ctrl（其余） | PageUp/PageDown 翻屏、Home/End 首尾、上下方向键 40 px |
+| `WM_TIMER`（光标） | 530 ms 切换 `caretShown` 重绘，实现光标闪烁 |
+| `WM_SETFOCUS` / `WM_KILLFOCUS` | 获得焦点重置光标闪烁；失去焦点停定时器并隐藏光标 |
 | `WM_LBUTTONDOWN` | 命中测试取 (block, offset)，开始选区；在滚动条区域则开始拖动 |
 | `WM_MOUSEMOVE` | 拖动选区扩展 / 拖动滚动条 / 链接悬停 |
 | `WM_LBUTTONUP` | 结束拖动 |
 | `WM_DROPFILES` | 取第一个路径，加载 |
 | `WM_COPYDATA` | 单实例转发来的路径，加载 |
 | `WM_SETCURSOR` | 链接用 `IDC_HAND`，选区内用 `IDC_IBEAM` |
-| `WM_CLOSE` | 销毁窗口，释放资源 |
+| `WM_CLOSE` | 有未保存改动先问「是 / 否 / 取消」；取消则不关；否则销毁窗口 |
 
 缩放档位：50%、75%、100%、125%、150%、200%、250%、300%；Ctrl+滚轮按 10% 步进并就近吸附。
 
@@ -266,6 +275,32 @@ WM_PAINT:
 
 字数统计：非空白字符数（中文按字计，`iswspace` 过滤）。
 
+### 8.1 写回（v0.1.18）
+
+1. 读文件时把识别到的编码写入 `FileEncoding`（`Utf8` / `Utf8Bom` / `Utf16LE` / `Utf16BE` / `Ansi`），存进 `App`。
+2. 保存时按原编码重新编码（UTF-8/UTF-16 带 BOM；ANSI 用 `CP_ACP` 且 `WC_NO_BEST_FIT_CHARS`，有字符无法表示时拒绝保存）；正文逐字写回，不做换行转换，CRLF / LF 原样保留。
+3. 安全写盘：拒绝只读文件 → 写同目录临时文件 `<path>.mdview.<pid>.tmp` → `FlushFileBuffers` → `ReplaceFileW` 整体替换（目标不存在用 `MoveFileExW`）→ 失败删除临时文件并报系统错误。
+4. 外部改动检测：打开/保存后记下 `FileStamp{ writeTime, size }`，覆盖原文件前再取一次，不一致就弹确认。
+5. 未保存状态：`App::dirty`；标题栏 `MDView *`；新建未保存文档 `path` 为空、状态栏显示「未命名」。
+
+### 8.3 渲染视图直接编辑（v0.2.0，所见即所得第一步）
+
+1. 解析器为标题、段落、列表项记录源码映射：`Block::srcBegin/srcEnd`（可编辑内容范围）、`plainToSrc`（渲染文本每个边界对应的源码偏移，大小 = text.size() + 1）、`plainSrcBegin/plainSrcEnd`（每个渲染字符的源码起止）。行内解析同步记录每个输出字符的源码位置（转义、行内代码、链接、自动链接、强调都包含）；列表续行与引用子块按行内位置换算绝对偏移。
+2. `LayoutBlock` 携带同样的映射；`App::editSrc` 始终保存规范化 LF 源码（`ToLf`），写盘前用 `ApplyNewline` 还原原换行风格。非编辑状态下 `g_app.text` 仍为原样全文，不编辑直接保存字节不变。
+3. 点击可编辑块：`HitTestText` 得到渲染偏移，经 `BoundaryToSrc` 转成 `caretSrc`（源码偏移，光标以它为准）；`CaretFromSrc` 把源码偏移反算回块与渲染偏移用于绘制，落在块间空隙时退到相邻块边缘。`caretOn` / `caretShown` 控制光标显示，500 ms 定时器闪烁。
+4. 编辑函数：`InsertRenderedText`（选区或光标处插入）、`BackspaceRendered` / `DeleteRendered`（选区删除或单字删除，按 `plainSrcBegin/End` 定位）、`EnterRendered`（插入 `\n\n`，块首时保持光标在插入前）、`MoveRenderedCaret`（左右移光标，跨块）。所有改动走 `CommitEdit`：替换 `editSrc` 区间 → 更新 `g_app.text`、重新 `ParseMarkdown`、字数、置未保存标记、`RebuildLayout`、重置光标闪烁并保持光标可见。
+5. 键盘：`WM_CHAR` 处理可打印字符与 Tab；`WM_KEYDOWN`（无 Ctrl）处理 `VK_BACK` / `VK_DELETE` / `VK_RETURN` / `VK_LEFT` / `VK_RIGHT`；`Ctrl+E` 由加速键表切到 RichEdit，进入时清光标，回来时重新解析并隐藏光标。
+6. 渲染：`RenderDocument` 新增 `showCaret / caretBlock / caretOffset`，用 `IDWriteTextLayout::HitTestTextPosition` 取字符位置画 1.5 px 竖线。
+
+### 8.2 源码编辑区（v0.1.19）
+
+1. 运行时 `LoadLibraryW(L"Msftedit.dll")`，用 `RICHEDIT50W` 创建子窗口（ID 101），样式 `WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL`。
+2. 创建后发 `EM_SETEVENTMASK(ENM_CHANGE)`，否则 RichEdit 不发 `EN_CHANGE`；子窗口用 `GWLP_WNDPROC` 子类化，`WM_DROPFILES` 与 `WM_CONTEXTMENU` 转给主窗口。
+3. 进入编辑：`SetWindowTextW` 填当前源码（`syncingEdit` 屏蔽 `EN_CHANGE`）、`EM_EMPTYUNDOBUFFER` 清撤销、`ShowWindow` + `SetFocus`。
+4. 离开编辑 / 保存前：`GetWindowTextW` 取回（RichEdit 统一 CRLF），`ApplyNewline` 归一到装载时记录的换行风格，更新 `g_app.text` 与字数。
+5. 主题：`EM_SETBKGNDCOLOR` + `CHARFORMAT2W`（CFM_FACE/CFM_SIZE/CFM_COLOR，Consolas 12pt，`SCF_ALL` 与 `SCF_SELECTION` 各设一次）。
+6. 布局：`WM_SIZE` / `WM_DPICHANGED` / 进入编辑时重排，高 = 客户区高 − 状态栏高，`EM_SETMARGINS` 左右 28 px（按 DPI 缩放）。
+
 ---
 
 ## 九、选中与复制
@@ -280,7 +315,7 @@ WM_PAINT:
 
 ## 十、单实例与命令行
 
-1. `CreateMutexW(nullptr, TRUE, L"Local\\MDView.SingleInstance")`，`ERROR_ALREADY_EXISTS` 则走转发。
+1. `CreateMutexW(nullptr, TRUE, L"Local\\MDView.SingleInstance.v1")`，`ERROR_ALREADY_EXISTS` 则走转发。
 2. 找窗口：`FindWindowW(L"MDViewMainWindow", nullptr)`。
 3. 转发：`WM_COPYDATA`，`cbData = (len + 1) * sizeof(wchar_t)`；接收方按 `cbData` 校验后取串。
 4. 转发后退出，退出码 0。
@@ -309,7 +344,8 @@ WM_PAINT:
 | 设备丢失 | 释放全部设备相关资源，重建后重绘 |
 | 解析器异常输入 | 不抛异常；解析器只返回模型，空模型显示空态 |
 | 渲染目标尺寸 0 | 跳过绘制（最小化时） |
-| 磁盘文件被删/改 | 不监控，重开即可（v0.1 不做热重载） |
+| 磁盘文件被删/改 | 不监控；保存覆盖前发现改动或删除时先弹确认；另存为/重开可恢复 |
+| 保存失败（只读、权限、占用、编码） | 弹「保存失败：原因」，原文件不动，未保存标记保留 |
 
 编码约定：不用异常做流程控制；不用 `new`，用 `std::vector` / `std::wstring`；COM 用 `ComPtr`。
 
@@ -322,6 +358,9 @@ WM_PAINT:
 | 解析器 | `test/test_parser.cpp` 断言用例，容器内 g++ 直接跑 | 每次改解析器 |
 | 渲染/交互 | 你在 Windows 双击 `dist\MDView.exe`，用 `test/samples/` 的样例逐项目视检查 | 每次出 exe |
 | 编码 | 样例含 UTF-8、UTF-8 BOM、UTF-16 LE、GBK 四种 | 同上 |
+| 文件可写（v0.1.18） | 实机脚本：五种编码 Ctrl+S 往返字节不变、另存为、新建→另存为、只读拒绝、外部改动确认、关窗确认 | 每次改保存逻辑 |
+| 编辑区（v0.1.19） | 实机脚本：Ctrl+E 往返不改字节、五种编码编辑后保存保持原编码与原换行、打字变脏、新建两行存成 CRLF、编辑后关窗确认 | 每次改编辑逻辑 |
+| 所见即所得（v0.2.0） | 实机脚本：点击标题/段落/列表/粗体内部输入、退格、删除、回车分段（首/中/末）、左右移光标、选区删除、Ctrl+E 回源码、UTF-8 LF 与 UTF-8 BOM CRLF 保持 | 每次改渲染视图编辑 |
 | 回归 | 每次发版前跑一遍样例清单 | 发版前 |
 
 ---
