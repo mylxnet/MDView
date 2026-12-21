@@ -20,6 +20,7 @@
 
 #include "com_ptr.h"
 #include "edit.h"
+#include "edit_ops.h"
 #include "gfx.h"
 #include "layout.h"
 #include "md_parser.h"
@@ -1153,55 +1154,9 @@ void BackspaceRendered(HWND hwnd) {
     }
     const size_t n = g_app.editSrc.size();
     const size_t caret = std::min(g_app.caretSrc, n);
-    const size_t kNoIdx = static_cast<size_t>(-1);
-    size_t prevIdx = kNoIdx;
-    for (size_t bi = 0; bi < g_app.lay.blocks.size(); ++bi) {
-        const mdv::LayoutBlock& lb = g_app.lay.blocks[bi];
-        if (!lb.editable || lb.plainToSrc.empty()) {
-            continue;
-        }
-        if (caret >= lb.srcBegin && caret <= lb.srcEnd) {
-            if (!lb.plainSrcBegin.empty()) {
-                // 块内：删光标前一个字符（含段内换行）
-                const size_t cnt = lb.plainToSrc.size() - 1;
-                int hit = -1;
-                for (size_t k = 0; k < cnt; ++k) {
-                    if (lb.plainSrcEnd[k] <= caret) {
-                        hit = static_cast<int>(k);
-                    }
-                }
-                if (hit >= 0) {
-                    CommitEdit(hwnd, lb.plainSrcBegin[static_cast<size_t>(hit)], caret, L"");
-                    return;
-                }
-                if (lb.type == mdv::BlockType::CodeBlock) {
-                    return;   // 代码块首行不跨块删，避免破坏围栏
-                }
-                // 块首：删掉与上一块之间的分隔，合并到上一块末尾
-                if (bi > 0) {
-                    const mdv::LayoutBlock& pb = g_app.lay.blocks[bi - 1];
-                    if (pb.editable && !pb.plainToSrc.empty() &&
-                        pb.type != mdv::BlockType::CodeBlock &&
-                        lb.type != mdv::BlockType::CodeBlock &&
-                        pb.srcEnd <= lb.srcBegin) {
-                        CommitEdit(hwnd, pb.srcEnd, lb.srcBegin, L"");
-                    }
-                }
-                return;
-            }
-            // 空标签块（如 "- "、"## " 的空行）：删掉这一行的换行和标签
-            break;
-        }
-        if (lb.srcEnd < caret) {
-            prevIdx = bi;
-        }
-    }
-    // 光标在块间空隙（新空行占位块）或空标签块里：删掉光标前的换行与标签，回到上一块末尾
-    if (prevIdx != kNoIdx) {
-        const mdv::LayoutBlock& pb = g_app.lay.blocks[prevIdx];
-        if (pb.srcEnd < caret) {
-            CommitEdit(hwnd, pb.srcEnd, caret, L"");
-        }
+    const mdv::EditRange r = mdv::ComputeBackspaceRange(g_app.lay.blocks, caret);
+    if (r.valid) {
+        CommitEdit(hwnd, r.from, r.to, L"");
     }
 }
 
@@ -1213,25 +1168,11 @@ void DeleteRendered(HWND hwnd) {
     if (!g_app.caretOn) {
         return;
     }
-    for (const auto& lb : g_app.lay.blocks) {
-        if (!lb.editable || lb.plainToSrc.empty()) {
-            continue;
-        }
-        if (g_app.caretSrc < lb.srcBegin || g_app.caretSrc > lb.srcEnd) {
-            continue;
-        }
-        const size_t n = lb.plainToSrc.size() - 1;
-        int hit = -1;
-        for (size_t k = 0; k < n; ++k) {
-            if (lb.plainSrcBegin[k] >= g_app.caretSrc) {
-                hit = static_cast<int>(k);
-                break;
-            }
-        }
-        if (hit >= 0) {
-            CommitEdit(hwnd, g_app.caretSrc, lb.plainSrcEnd[static_cast<size_t>(hit)], L"");
-        }
-        return;   // 块尾不跨块删
+    const size_t n = g_app.editSrc.size();
+    const size_t caret = std::min(g_app.caretSrc, n);
+    const mdv::EditRange r = mdv::ComputeDeleteRange(g_app.lay.blocks, caret);
+    if (r.valid) {
+        CommitEdit(hwnd, r.from, r.to, L"");
     }
 }
 

@@ -3,6 +3,7 @@
 // 作者：by Mr lin · 最后修改：2026-12-10
 // 用法：见 scripts/test.sh
 
+#include "../app/edit_ops.h"
 #include "../app/md_parser.h"
 
 #include <cwchar>
@@ -361,6 +362,41 @@ int main() {
                  r.end == 29;
         }
         Check(ok, "M02 顶层块源码范围 FindSourceBlockSpan");
+    }
+
+    // E01 渲染视图 Backspace / Delete 块尾与块间空隙合并范围
+    {
+        Document d = ParseMarkdown(L"a\n\nb");
+        bool ok = d.blocks.size() == 2;
+        if (ok) {
+            ok = ok && d.blocks[0].srcEnd == 1 && d.blocks[1].srcBegin == 3;
+            // 退格：块首合并到上一块末尾
+            EditRange r = ComputeBackspaceRange(d.blocks, 3);
+            ok = ok && r.valid && r.from == 1 && r.to == 3;
+            // 退格：块间空隙删掉光标前换行
+            r = ComputeBackspaceRange(d.blocks, 2);
+            ok = ok && r.valid && r.from == 1 && r.to == 2;
+            // 删除：块尾合并下一块
+            r = ComputeDeleteRange(d.blocks, 1);
+            ok = ok && r.valid && r.from == 1 && r.to == 3;
+            // 删除：块间空隙删掉光标后换行
+            r = ComputeDeleteRange(d.blocks, 2);
+            ok = ok && r.valid && r.from == 2 && r.to == 3;
+        }
+        Check(ok, "E01 块尾 / 块间空隙合并范围");
+    }
+
+    // E02 块内退格 / 删除单字符
+    {
+        Document d = ParseMarkdown(L"ab");
+        bool ok = d.blocks.size() == 1 && d.blocks[0].srcEnd == 2;
+        if (ok) {
+            EditRange r = ComputeBackspaceRange(d.blocks, 2);
+            ok = ok && r.valid && r.from == 1 && r.to == 2;
+            r = ComputeDeleteRange(d.blocks, 0);
+            ok = ok && r.valid && r.from == 0 && r.to == 1;
+        }
+        Check(ok, "E02 块内退格 / 删除单字符");
     }
 
     std::printf("\n结果：通过 %d 项，失败 %d 项\n", g_pass, g_fail);
