@@ -9,8 +9,8 @@
 1 RT_MANIFEST "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,2,8,0
- PRODUCTVERSION 0,2,8,0
+ FILEVERSION 0,2,9,0
+ PRODUCTVERSION 0,2,9,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -23,11 +23,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "by Mr lin\0"
             VALUE "FileDescription", "MDView\0"
-            VALUE "FileVersion", "0.2.7\0"
+            VALUE "FileVersion", "0.2.9\0"
             VALUE "InternalName", "MDView\0"
             VALUE "OriginalFilename", "MDView.exe\0"
             VALUE "ProductName", "MDView\0"
-            VALUE "ProductVersion", "0.2.7\0"
+            VALUE "ProductVersion", "0.2.9\0"
             VALUE "LegalCopyright", "by Mr lin\0"
         END
     END

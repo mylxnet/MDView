@@ -6,7 +6,7 @@
 ![Backend](https://img.shields.io/badge/Backend-C%2B%2B17%20%2F%20Win32-00599C)
 ![Rendering](https://img.shields.io/badge/Rendering-Direct2D%20%2B%20DirectWrite-4B8BBE)
 ![Size](https://img.shields.io/badge/Size-single%20exe%20in%20MB-brightgreen)
-![Version](https://img.shields.io/badge/Version-v0.2.8-blue)
+![Version](https://img.shields.io/badge/Version-v0.2.9-blue)
 ![Doc](https://img.shields.io/badge/Doc-DESIGN%20%7C%20PROJECT-lightgrey)
 
 [English](#english) | [中文](#中文)
@@ -21,7 +21,7 @@
 2. 只有**一个 exe**，拷到 U 盘或任意文件夹都能用，不写注册表、不联网。
 3. 中文排版清晰：标题、段落、列表、引用、代码块、表格、分隔线都正常显示。
 4. 占资源小，打开快，不会为了看一个 README 装几百 MB 的编辑器。
-5. 现在是 v0.2.8，处于开发阶段，功能按 `doc/DESIGN.md` 与 `doc/EDITING_DESIGN.md` 的清单逐步落地。
+5. 现在是 v0.2.9，处于开发阶段，功能按 `doc/DESIGN.md` 与 `doc/EDITING_DESIGN.md` 的清单逐步落地。
 
 ### 🎯 核心特性
 
@@ -58,7 +58,7 @@
 
 **用户（拿到即用）**
 
-1. 下载 `MDView-v0.2.8-win-x64.zip`，解压到任意目录。
+1. 下载 `MDView-v0.2.9-win-x64.zip`，解压到任意目录。
 2. 双击 `MDView.exe`。
 3. 把 .md 文件拖进窗口，或按 `Ctrl+O` 选择文件。
 
@@ -158,7 +158,7 @@ MIT License。
 
 ### What is this
 
-MDView is a small, portable Markdown viewer for Windows 10/11 x64. It is one static exe: no installer, no registry writes, no network access. It renders headings, paragraphs, lists, quotes, code blocks, GFM tables and task lists with Direct2D and DirectWrite. Version v0.2.8, under development. Click text in the rendered preview to edit it in place: type, Backspace, Delete and Enter work directly. The top menu bar has four menus (File / Edit / Theme / Help, also Alt+F/E/T/H) and the right-click menu is a Markdown tag menu (bold, italic, strikethrough, inline code, link, image, heading 1-3, lists, quote, code block, rule). Open links with Ctrl+click. Press Ctrl+E to edit the Markdown source in a system RichEdit pane and Ctrl+E again to return to the rendered preview. Saving (Ctrl+S / Ctrl+Shift+S) keeps the original encoding and newlines.
+MDView is a small, portable Markdown viewer for Windows 10/11 x64. It is one static exe: no installer, no registry writes, no network access. It renders headings, paragraphs, lists, quotes, code blocks, GFM tables and task lists with Direct2D and DirectWrite. Version v0.2.9, under development. Click text in the rendered preview to edit it in place: type, Backspace, Delete and Enter work directly. The top menu bar has four menus (File / Edit / Theme / Help, also Alt+F/E/T/H) and the right-click menu is a Markdown tag menu (bold, italic, strikethrough, inline code, link, image, heading 1-3, lists, quote, code block, rule). Open links with Ctrl+click. Press Ctrl+E to edit the Markdown source in a system RichEdit pane and Ctrl+E again to return to the rendered preview. Saving (Ctrl+S / Ctrl+Shift+S) keeps the original encoding and newlines.
 
 ### Tech Stack
 
@@ -166,7 +166,7 @@ C++17, Win32, Direct2D 1.1, DirectWrite, self-written Markdown parser, CMake + N
 
 ### Quick Start
 
-1. Unzip `MDView-v0.2.8-win-x64.zip`.
+1. Unzip `MDView-v0.2.9-win-x64.zip`.
 2. Run `MDView.exe`.
 3. Drag a `.md` file into the window, or press `Ctrl+O`.
 
