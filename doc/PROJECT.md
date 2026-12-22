@@ -196,11 +196,11 @@ docker run --rm -v /mnt/e/app/md:/src -w /src mdview-build:latest \
 1. 输入：`Document`、栏宽 `W`、缩放 `z`（0.5–3.0）。
 2. 所有 DIP 尺寸先按基准字号 16 计算，再整体乘 `z`；字体大小因此取 `16 * z`。
 3. 每个块的可用宽度 = `W − indent`。
-4. 文本块：创建 `IDWriteTextLayout`（`DWRITE_WORD_WRAPPING_WRAP`，代码块用 `NO_WRAP`），`GetMetrics()` 取高度。
+4. 文本块：创建 `IDWriteTextLayout`；代码块启用 `DWRITE_WORD_WRAPPING_EMERGENCY_BREAK` 自动折行（长 URL 等无空格片段也按字符断行），并让出右上角复制按钮的宽度，`GetMetrics()` 取高度。
 5. 表格：
    - 每列宽度先算「无折行时该列最长单元格宽度」（`GetMetrics().widthIncludingTrailingWhitespace`，限制在 60–400 px）。
-   - 总宽超 `W` 则等比压缩，最低 60 px。
-   - 每个单元格按列宽建 `IDWriteTextLayout`，行高取该行最大高度 + 上下内边距 14 px。
+   - 总宽超 `W` 则二分缩放系数等比压缩，每列不低于最低列宽（列数过多时最低列宽降为 `W / 列数`），保证表格总宽不超过正文栏。
+   - 每个单元格按列宽建 `IDWriteTextLayout` 并启用 `DWRITE_WORD_WRAPPING_EMERGENCY_BREAK`（长单词、URL、行内代码按字符断行），行高取该行最大高度 + 上下内边距 14 px。
 6. 块间距：段落 14，标题上 30/下 12，列表项 4，引用 16，分隔线 26，代码块 16（均乘 `z`）。
 7. 累加得 `y` 与 `totalHeight`。
 

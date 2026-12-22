@@ -12,6 +12,8 @@ namespace {
 
 constexpr float kCodePadH = 16.0f;
 constexpr float kCodePadV = 14.0f;
+// 右上角复制按钮占位：文字右边界让出按钮宽度与边距，折行后不会压在图标下
+constexpr float kCodeCopyReserve = 36.0f;
 constexpr float kCellPadH = 12.0f;
 constexpr float kCellPadV = 7.0f;
 constexpr float kQuoteGap = 16.0f;
@@ -223,7 +225,7 @@ HRESULT LayoutCode(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
         lb->height = g.CodeSize() * 1.7f + kCodePadV * c.zoom * 2.0f;
         return S_OK;
     }
-    float avail = c.width - indent - kCodePadH * c.zoom * 2.0f;
+    float avail = c.width - indent - kCodePadH * c.zoom - kCodeCopyReserve * c.zoom;
     if (avail < 40.0f) {
         avail = 40.0f;
     }
@@ -232,7 +234,8 @@ HRESULT LayoutCode(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
     if (FAILED(hr)) {
         return hr;
     }
-    lb->layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    // 代码块超宽自动折行：长行不再被裁切；长 URL 等无空格片段也按字符断行
+    lb->layout->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
     DWRITE_TEXT_METRICS m{};
     lb->layout->GetMetrics(&m);
     lb->height = m.height + kCodePadV * c.zoom * 2.0f;
@@ -246,11 +249,18 @@ HRESULT LayoutTable(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
         return S_OK;
     }
 
+    float avail = c.width - indent;
+    if (avail < 120.0f) {
+        avail = 120.0f;
+    }
+    // 列数很多时按栏宽均分，最低列宽不把表格撑出正文栏
+    const float minCol = std::min(kMinColumn * c.zoom, avail / static_cast<float>(cols));
+
     lb->aligns = b.aligns;
-    lb->colWidths.assign(cols, kMinColumn * c.zoom);
+    lb->colWidths.assign(cols, minCol);
 
     // 按内容估算列宽
-    std::vector<float> natural(cols, kMinColumn * c.zoom);
+    std::vector<float> natural(cols, minCol);
     for (const auto& row : b.rows) {
         for (size_t j = 0; j < cols && j < row.size(); ++j) {
             float w = MeasureWidth(g, g.cell.Get(), row[j].text) + kCellPadH * c.zoom * 2.0f;
@@ -262,17 +272,28 @@ HRESULT LayoutTable(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
     for (float w : natural) {
         total += w;
     }
-    float avail = c.width - indent;
-    if (avail < 120.0f) {
-        avail = 120.0f;
+    // 总宽超栏宽：二分缩放系数，每列不低于 minCol，压缩后总宽一定不超过栏宽
+    float scale = 1.0f;
+    if (total > avail) {
+        float lo = 0.0f;
+        float hi = 1.0f;
+        for (int it = 0; it < 24; ++it) {
+            const float mid = (lo + hi) * 0.5f;
+            float sum = 0.0f;
+            for (float w : natural) {
+                sum += std::max(w * mid, minCol);
+            }
+            if (sum > avail) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        scale = lo;
     }
-    float scale = (total > avail) ? avail / total : 1.0f;
     total = 0.0f;
     for (size_t j = 0; j < cols; ++j) {
-        float w = natural[j] * scale;
-        if (w < kMinColumn * c.zoom && scale < 1.0f) {
-            w = kMinColumn * c.zoom;   // 压缩时不低于最小列宽
-        }
+        const float w = std::max(natural[j] * scale, minCol);
         lb->colWidths[j] = w;
         total += w;
     }
@@ -296,6 +317,8 @@ HRESULT LayoutTable(const Block& b, float indent, Ctx& c, LayoutBlock* lb) {
             if (FAILED(hr)) {
                 return hr;
             }
+            // 单元格自动折行：长单词、URL、行内代码超过列宽时也按字符断行，不压到相邻列
+            lb->cells[r][j]->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
             if (j < b.rows[r].size()) {
                 Block tmp;
                 tmp.text = text;
